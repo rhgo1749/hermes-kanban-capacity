@@ -1,0 +1,808 @@
+"""hermes-kanban-capacity — Kanban worker-concurrency control surface (Issue #60).
+
+This backend exposes two endpoints on the core dashboard plugin mount
+(``/api/plugins/hermes-kanban-capacity/``):
+
+* ``GET  /limits`` — per-key ``{key, saved, effective, restart_required,
+  reason}`` plus usage (per pool, per backend class, per profile, global
+  total) computed from the claim-time running-task classification, plus an
+  ``enforcement`` block: pool-adapter marker observation (never inferred
+  from config — see docs/ENFORCEMENT_MARKER.md).
+* ``PATCH /limits`` — one ``{key, value}`` write, whitelist-enforced, through
+  the canonical ``hermes_cli.config`` writer chain.
+
+Two independent enforcement layers must never be conflated:
+
+1. Pool capacity (``kanban.worker_resources.<pool>.capacity``): stock Hermes
+   Core has no reader for the key, and this plugin ships no runtime Core
+   patching (Hermes Plugin Catalog rule: no core override, issue #36).
+   Enforcement belongs to an optional host-side admission
+   adapter installed outside this repository. The dashboard derives the
+   enforcement state (``verified`` / ``degraded`` / ``disabled`` /
+   ``unverified``) ONLY from adapter instance markers
+   (``<HERMES_HOME>[/profiles/<p>]/plugin-data/kanban-pool-admission/
+   instances/*.json``, contract in docs/ENFORCEMENT_MARKER.md) probed for
+   process liveness via ``/proc`` — never from the saved YAML. Pool usage
+   DISPLAY counts running tasks with this plugin's pool membership semantics
+   (``admission.py``: running tasks across every board DB, classified by
+   glob + active-model backend — the same rules an adapter applies), never
+   from saved YAML or raw process counts; local/cloud pools may deliberately
+   share assignee globs and are split by backend classification, not by
+   summing to the global cap.
+2. Core gateway boot-loaded ``_DispatcherSettings``
+   (``gateway/kanban_watchers_dispatcher.py``): ``kanban.max_in_progress``,
+   ``kanban.max_in_progress_per_profile`` and ``kanban.max_spawn`` are read
+   once at boot. There is NO public seam that exposes the live boot-loaded
+   values (verified negative), so ``effective`` is honestly reported as
+   ``null`` with a reason and ``restart_required = true``. The effective value
+   is never fabricated from the saved YAML.
+
+Writes go only through the canonical writer sequence
+(``require_readable_config_before_write`` -> ``_set_nested`` ->
+``_write_user_config`` raw-config atomic replace, exactly what
+``hermes_cli.config.set_config_value`` performs minus the CLI-only guards),
+with a strict whitelist. Rejected writes touch the config file zero times.
+
+The core identity gate (host -> cookie/token -> enabled middleware)
+authenticates but does not authorize mutation, so ``PATCH`` re-asserts a
+verified identity within that existing local-operator boundary. No new
+tokens, headers, credential surfaces, schedulers, polling loops or shadow
+settings stores are introduced. Local + cloud pool capacity never overrides
+the global boot cap: the layers stay independent in every response.
+"""
+from __future__ import annotations
+
+import importlib.util
+import json
+import os
+import re
+import sqlite3
+import sys
+import time
+from pathlib import Path
+from typing import Any, Mapping, Optional
+
+from fastapi import APIRouter, Body, HTTPException, Request
+
+router = APIRouter()
+
+# ---------------------------------------------------------------------------
+# Whitelist + per-key semantics (Issue #60 binding decisions)
+# ---------------------------------------------------------------------------
+
+#: Boot-loaded core gateway caps: saved != effective until restart, and no
+#: public seam exposes the effective boot values -> effective reported null.
+#: The three dispatcher-timing keys join the three concurrency caps: all six
+#: land in the same boot-loaded ``_DispatcherSettings``.
+GLOBAL_LIMIT_KEYS: tuple[str, ...] = (
+    "kanban.max_in_progress",
+    "kanban.max_in_progress_per_profile",
+    "kanban.max_spawn",
+    "kanban.dispatch_interval_seconds",
+    "kanban.failure_limit",
+    "kanban.dispatch_stale_timeout_seconds",
+)
+
+#: Per-key minimums for whitelisted writes. ``dispatch_stale_timeout_seconds``
+#: is the only key where 0 is a meaningful value (Core: "0 disables stale
+#: detection", kanban_db_dispatch._find_stale_tasks); every other whitelisted
+#: key must be >= 1. Note all three timing keys carry concrete values in
+#: Core's DEFAULT_CONFIG (60 / 2 / 14400), which ``load_config()`` merges —
+#: so their ``saved`` is never None and no unset-default machinery is needed.
+KEY_MINIMUMS: dict[str, int] = {"kanban.dispatch_stale_timeout_seconds": 0}
+
+BOOT_LOADED_REASON = (
+    "core gateway reads this key once at boot into _DispatcherSettings "
+    "(gateway/kanban_watchers_dispatcher.py); no public seam exposes the live "
+    "boot-loaded value, so effective is unknown here and a gateway restart is "
+    "required before the saved value takes effect"
+)
+
+POOL_EFFECTIVE_VERIFIED_REASON = (
+    "a live gateway-side admission marker is observed; the adapter re-reads "
+    "this config at claim time, so the saved value is what it applies now"
+)
+
+BOOT_APPLIED_REASON = (
+    "the dispatcher lock holder for this kanban boot-loaded a kanban section "
+    "identical to the saved one (observed via /proc and Core's last-known-good "
+    "config copies), so the saved values are what it enforces now"
+)
+
+POOL_ENFORCEMENT_REASON = (
+    "enforcement requires a gateway-side admission adapter; this dashboard "
+    "process cannot observe the gateway dispatcher, so effective is unknown "
+    "here — see the pool enforcement status (docs/ENFORCEMENT_MARKER.md)"
+)
+
+#: ``kanban.worker_resources.<existing-pool>.capacity`` — unknown pool names
+#: are rejected; a write must never CREATE a pool.
+POOL_CAPACITY_RE = re.compile(
+    r"^kanban\.worker_resources\.([A-Za-z0-9][A-Za-z0-9._-]{0,63})\.capacity$"
+)
+
+#: The plugin's pool membership/usage module. The dashboard uses only its
+#: pure membership and counting helpers — it never installs or mutates
+#: anything (and since issue #36 neither does the plugin at load time).
+_ADMISSION_FILE = Path(__file__).resolve().parent.parent / "admission.py"
+_ADMISSION_MODULE = "hermes_kanban_capacity_admission"
+
+
+def _short_key(key: str) -> str:
+    """``kanban.max_spawn`` -> ``max_spawn`` inside the kanban section."""
+    return key[len("kanban."):] if key.startswith("kanban.") else key
+
+
+def _runtime_config() -> dict[str, Any]:
+    from hermes_cli.config import load_config
+
+    cfg = load_config() or {}
+    return cfg if isinstance(cfg, dict) else {}
+
+
+def _kanban_section(cfg: Mapping[str, Any]) -> Mapping[str, Any]:
+    section = cfg.get("kanban")
+    return section if isinstance(section, Mapping) else {}
+
+
+def _pool_specs(kanban: Mapping[str, Any]) -> dict[str, Mapping[str, Any]]:
+    raw = kanban.get("worker_resources")
+    if not isinstance(raw, Mapping):
+        return {}
+    return {
+        str(name): spec
+        for name, spec in raw.items()
+        if isinstance(spec, Mapping)
+    }
+
+
+def _pool_limit_entry(
+    name: str, spec: Mapping[str, Any], *, enforcement_verified: bool
+) -> dict[str, Any]:
+    capacity = spec.get("capacity")
+    # effective is only ever published when a LIVE gateway-side admission
+    # marker is observed: the adapter re-reads this config at claim time, so
+    # a verified marker genuinely means "saved is what it applies now".
+    # Without a marker, effective stays null — never fabricated from YAML.
+    # restart_required is None (unknown) while unverified: adapter presence
+    # itself is unconfirmed.
+    return {
+        "key": f"kanban.worker_resources.{name}.capacity",
+        "pool": name,
+        # Config-declared backend travels with the limit so the purpose hint
+        # (local=hardware, cloud=quota/cost) renders even when pool USAGE is
+        # unavailable.
+        "backend": spec.get("backend"),
+        "saved": capacity,
+        "effective": capacity if enforcement_verified else None,
+        "reason": POOL_EFFECTIVE_VERIFIED_REASON if enforcement_verified else POOL_ENFORCEMENT_REASON,
+        "restart_required": False if enforcement_verified else None,
+    }
+
+
+def _global_limit_entry(key: str, kanban: Mapping[str, Any], *, boot_fresh: bool = False) -> dict[str, Any]:
+    entry: dict[str, Any] = {
+        "key": key,
+        "saved": kanban.get(_short_key(key)),
+        # Verified negative: there is no public seam to the gateway's
+        # boot-loaded _DispatcherSettings. Never fabricate from saved YAML.
+        "effective": None,
+        "reason": BOOT_LOADED_REASON,
+        "restart_required": True,
+    }
+    if boot_fresh:
+        # Observed, not fabricated: the process enforcing these caps loaded
+        # this exact config file at boot and nothing has been written since,
+        # so the boot-loaded value IS the saved value.
+        entry["reason"] = BOOT_APPLIED_REASON
+        entry["restart_required"] = False
+        if entry["saved"] is not None:
+            entry["effective"] = entry["saved"]
+    if key == "kanban.max_in_progress" and entry["saved"] is None:
+        # Unset does NOT mean unlimited: Core applies the public
+        # memory-derived default (kanban_db_dispatch.derive_default_max_in_progress).
+        # This is the default-for-unset value, not the live boot value.
+        try:
+            from hermes_cli import kanban_db_dispatch as kbd
+
+            derived = kbd.derive_default_max_in_progress()
+        except Exception:
+            derived = None
+        entry["default_when_unset"] = derived
+    return entry
+
+
+def _load_admission():
+    """Load the plugin's admission module by path (idempotent)."""
+    existing = sys.modules.get(_ADMISSION_MODULE)
+    if existing is not None and Path(getattr(existing, "__file__", "")).resolve() == _ADMISSION_FILE:
+        return existing
+    spec = importlib.util.spec_from_file_location(_ADMISSION_MODULE, _ADMISSION_FILE)
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"cannot load admission module: {_ADMISSION_FILE}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[_ADMISSION_MODULE] = module
+    try:
+        spec.loader.exec_module(module)
+    except Exception:
+        sys.modules.pop(_ADMISSION_MODULE, None)
+        raise
+    return module
+
+
+# ---------------------------------------------------------------------------
+# Usage — claim-time running-task classification only
+# ---------------------------------------------------------------------------
+
+def _board_conn(board: Optional[str]) -> sqlite3.Connection:
+    from hermes_cli import kanban_db as kb
+
+    path = kb.kanban_db_path(board=board)
+    conn = sqlite3.connect(str(path))
+    conn.row_factory = sqlite3.Row
+    return conn
+
+
+def _board_db_paths_by_resolved(current_board: Optional[str]) -> dict[str, Path]:
+    """Every enumerable board DB, deduped by resolved path."""
+    from hermes_cli import kanban_db as kb
+
+    paths: dict[str, Path] = {}
+    try:
+        current = kb.kanban_db_path(board=current_board).expanduser().resolve()
+        paths[str(current)] = current
+    except Exception:
+        pass
+    try:
+        boards = kb.list_boards(include_archived=False)
+    except Exception:
+        return paths
+    for meta in boards:
+        slug = meta.get("slug") or kb.DEFAULT_BOARD
+        try:
+            path = kb.kanban_db_path(board=slug).expanduser()
+            if not path.exists():
+                continue
+            paths[str(path.resolve())] = path
+        except Exception:
+            continue
+    return paths
+
+
+def _global_usage(current_board: Optional[str]) -> dict[str, Any]:
+    """Global-layer used: the same running-task counts the core dispatcher
+    bounds (current board + sibling boards), never a pool sum."""
+    from hermes_cli import kanban_db_dispatch as kbd
+
+    conn = _board_conn(current_board)
+    try:
+        own = kbd.count_running_tasks(conn)
+    finally:
+        conn.close()
+    other = kbd.count_running_tasks_other_boards(board=current_board)
+    return {"used": own + other}
+
+
+def _per_profile_usage(current_board: Optional[str]) -> dict[str, dict[str, int]]:
+    """Per-profile running + waiting counts. ``waiting`` is the statuses that
+    consume the dispatcher spawn budget (ready, review) — ``todo``/``triage``
+    are not dispatchable yet and are deliberately excluded."""
+    counts: dict[str, dict[str, int]] = {}
+
+    def bucket(profile: str) -> dict[str, int]:
+        return counts.setdefault(profile, {"used": 0, "waiting": 0})
+
+    for path in _board_db_paths_by_resolved(current_board).values():
+        try:
+            conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+            try:
+                rows = conn.execute(
+                    "SELECT COALESCE(NULLIF(assignee, ''), '(unassigned)') AS profile, "
+                    "status, COUNT(*) AS n FROM tasks "
+                    "WHERE status IN ('running', 'ready', 'review') "
+                    "GROUP BY profile, status"
+                ).fetchall()
+                for row in rows:
+                    entry = bucket(str(row[0]))
+                    if row[1] == "running":
+                        entry["used"] += int(row[2])
+                    else:
+                        entry["waiting"] += int(row[2])
+            finally:
+                conn.close()
+        except sqlite3.Error:
+            continue
+    return counts
+
+
+#: Statuses the dispatcher's spawn budget claims from (ready -> running and
+#: the review loop share one budget, kanban_db_dispatch). Not "todo": those
+#: cards are not dispatchable yet.
+BACKLOG_STATUSES = ("ready", "review")
+
+
+def _backlog_usage(current_board: Optional[str]) -> dict[str, int]:
+    """Host-scope waiting counts (same board set as ``total.used``)."""
+    backlog = {status: 0 for status in BACKLOG_STATUSES}
+    for path in _board_db_paths_by_resolved(current_board).values():
+        try:
+            conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+            try:
+                rows = conn.execute(
+                    "SELECT status, COUNT(*) AS n FROM tasks "
+                    "WHERE status IN ('ready', 'review') GROUP BY status"
+                ).fetchall()
+                for row in rows:
+                    if row[0] in backlog:
+                        backlog[str(row[0])] += int(row[1])
+            finally:
+                conn.close()
+        except sqlite3.Error:
+            continue
+    backlog["total"] = sum(backlog[s] for s in BACKLOG_STATUSES)
+    return backlog
+
+
+def _pool_usage(kanban: Mapping[str, Any], current_board: Optional[str]) -> dict[str, Any]:
+    """Per-pool used from the plugin's pool membership semantics: running-task
+    counts across every board DB, classified by the same membership rules
+    (glob + active-model backend) a gateway-side adapter applies. A board
+    that cannot be read raises — undercount is never silently tolerated."""
+    adm = _load_admission()
+    pools = adm.parse_pools(kanban)  # PoolConfigError -> caller marks unavailable
+    counts = adm.running_assignee_counts(adm.board_db_paths())
+
+    entries = []
+    for pool in pools:
+        entries.append({
+            "pool": pool.name,
+            "backend": pool.backend,
+            "used": adm.pool_used(pool, counts),
+            "capacity": pool.capacity,
+        })
+    # Config-declared pools the parser accepted are exactly `pools`; keep the
+    # spec-declared order stable for the UI even if parsing ever reorders.
+    declared = list(_pool_specs(kanban).keys())
+    entries.sort(key=lambda e: declared.index(e["pool"]) if e["pool"] in declared else 999)
+
+    by_backend: dict[str, dict[str, Any]] = {}
+    for entry in entries:
+        group = by_backend.setdefault(
+            entry["backend"], {"used": 0, "capacity": 0, "pools": [], "partial": False}
+        )
+        group["used"] += int(entry["used"])
+        group["capacity"] += int(entry["capacity"])
+        group["pools"].append(entry["pool"])
+
+    return {"pools": entries, "by_backend": by_backend}
+
+
+# ---------------------------------------------------------------------------
+# GET /limits
+# ---------------------------------------------------------------------------
+
+# ---------------------------------------------------------------------------
+# Enforcement markers (docs/ENFORCEMENT_MARKER.md) — read-only observation
+# ---------------------------------------------------------------------------
+
+#: Directory name (under each home's plugin-data) where a gateway-side
+#: admission adapter registers one instance file per gateway boot. This
+#: plugin never writes these files; absence means enforcement is
+#: UNVERIFIED — never "off by design", never "enforced".
+_MARKER_DIR = Path("plugin-data") / "kanban-pool-admission" / "instances"
+
+
+def _dashboard_home() -> Path:
+    """The active Hermes home, via Core's canonical resolver."""
+    try:
+        from hermes_constants import get_hermes_home
+
+        return Path(get_hermes_home())
+    except Exception:
+        env = os.environ.get("HERMES_HOME", "").strip()
+        return Path(env) if env else Path.home() / ".hermes"
+
+
+def _proc_start_ticks(pid: int) -> Optional[int]:
+    """``starttime`` (field 22) of ``/proc/<pid>/stat`` — defeats PID reuse.
+
+    ``comm`` may contain spaces/parentheses, so the split point is the LAST
+    ``)``; ``starttime`` is then the 20th token of the remainder.
+    """
+    try:
+        stat = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8", errors="replace")
+        return int(stat[stat.rindex(")") + 2:].split()[19])
+    except Exception:
+        return None
+
+
+def _lock_holder_pid(lock_path: Path) -> Optional[int]:
+    """PID holding the WRITE ``flock`` on ``lock_path``, via ``/proc/locks``.
+
+    ``/proc/locks`` rows carry ``major:minor:inode``; matching the file's own
+    dev/ino identifies the holder without guessing. None when unheld or
+    anything is unreadable.
+    """
+    try:
+        st = lock_path.stat()
+    except OSError:
+        return None
+    major = (st.st_dev >> 8) & 0xFFF
+    minor = (st.st_dev & 0xFF) | ((st.st_dev >> 12) & 0xFFF00)
+    target = f"{major:02x}:{minor:02x}:{st.st_ino}"
+    try:
+        for line in Path("/proc/locks").read_text(encoding="utf-8", errors="replace").splitlines():
+            fields = line.split()
+            if len(fields) >= 6 and fields[1] == "FLOCK" and fields[3] == "WRITE" and fields[5] == target:
+                try:
+                    return int(fields[4])
+                except ValueError:
+                    return None
+    except OSError:
+        return None
+    return None
+
+
+def _process_hermes_home(pid: int) -> Optional[Path]:
+    """The process's ``HERMES_HOME`` from ``/proc/<pid>/environ`` (None if absent)."""
+    try:
+        raw = Path(f"/proc/{pid}/environ").read_bytes()
+    except OSError:
+        return None
+    home = ""
+    for entry in raw.split(b"\0"):
+        if entry.startswith(b"HERMES_HOME="):
+            home = entry[len(b"HERMES_HOME="):].decode("utf-8", "replace").strip()
+    return Path(home) if home else None
+
+
+# A last-known-good copy counts as the holder's own boot read when it lands in
+# [start - 60s, start + 600s]: processes parse the config within seconds of
+# boot, and 60s absorbs clock/rounding skew.
+_BOOT_COPY_EARLY_S = 60.0
+_BOOT_COPY_LATE_S = 600.0
+
+
+def _dispatcher_boot_fresh(kanban_root: Path) -> bool:
+    """True only when the dispatcher lock holder demonstrably boot-loaded the
+    CURRENT ``kanban.*`` section.
+
+    Core's singleton ``kanban/.dispatcher.lock`` serialises every gateway's
+    dispatcher, so its holder is the one process enforcing the boot-loaded
+    ``kanban.*`` caps. Comparing the holder's start against the config file's
+    mtime is useless: Core rewrites the config during boot and normalisation,
+    so the mtime is always newer than the boot. Compare CONTENT instead.
+    Every process that successfully parses the active config leaves a
+    last-known-good copy in ``backups/config/config.yaml.good.*`` (skipped
+    only when byte-identical to the newest copy), so the content the holder
+    loaded is either its own boot copy (the earliest copy inside the boot
+    window) or, when that copy was deduped, the newest copy predating boot.
+    Boot content is fresh only when BOTH snapshots' kanban sections equal the
+    current file's — conservative in every direction: a save after boot that
+    no boot copy reflects, or a pre-boot save the boot copy cannot be
+    distinguished from, both report stale rather than falsely fresh. Every
+    unknown (no holder, unreadable proc, missing config or copies) fails
+    closed to False, which keeps the honest restart_required reporting.
+    """
+    try:
+        pid = _lock_holder_pid(kanban_root / "kanban" / ".dispatcher.lock")
+        if pid is None:
+            return False
+        ticks = _proc_start_ticks(pid)
+        home = _process_hermes_home(pid)
+        if ticks is None or home is None:
+            return False
+        uptime = float(Path("/proc/uptime").read_text(encoding="utf-8").split()[0])
+        start_epoch = (time.time() - uptime) + ticks / os.sysconf("SC_CLK_TCK")
+
+        from hermes_cli.config_backend import read_config_doc
+
+        current = _kanban_section(read_config_doc(home / "config.yaml"))
+        copies: list[tuple[float, Path]] = []
+        backups = home / "backups" / "config"
+        try:
+            for path in backups.glob("config.yaml.good.*"):
+                try:
+                    copies.append((path.stat().st_mtime, path))
+                except OSError:
+                    continue
+        except OSError:
+            return False
+        copies.sort()
+        prior = [c for c in copies if c[0] < start_epoch - _BOOT_COPY_EARLY_S]
+        window = [
+            c
+            for c in copies
+            if start_epoch - _BOOT_COPY_EARLY_S <= c[0] <= start_epoch + _BOOT_COPY_LATE_S
+        ]
+        if not window and not prior:
+            return False
+        if window and _kanban_section(read_config_doc(window[0][1])) != current:
+            return False
+        if prior and _kanban_section(read_config_doc(prior[-1][1])) != current:
+            return False
+        return True
+    except Exception:
+        return False
+
+
+def _marker_roots(home: Path) -> list[Path]:
+    """Main home plus every profile home: each gateway writes under ITS home."""
+    roots = [home / _MARKER_DIR]
+    profiles = home / "profiles"
+    try:
+        if profiles.is_dir():
+            roots.extend(
+                p / _MARKER_DIR for p in sorted(profiles.iterdir()) if p.is_dir()
+            )
+    except OSError:
+        pass
+    return roots
+
+
+def _enforcement_status(home: Path) -> dict[str, Any]:
+    """Aggregate adapter instance markers into an honest enforcement state.
+
+    Liveness is a process probe (pid + /proc starttime match), never marker
+    freshness — a months-old boot is live while its gateway runs. State
+    precedence over LIVE instances: disabled > degraded > verified; no live
+    instance (absent or all-dead markers) is ``unverified``.
+    """
+    live: list[dict[str, Any]] = []
+    stale = 0
+    errors: list[str] = []
+    for root in _marker_roots(home):
+        try:
+            if not root.is_dir():
+                continue
+            markers = sorted(root.glob("*.json"))
+        except OSError as exc:
+            errors.append(f"{root}: {type(exc).__name__}: {exc}")
+            continue
+        for marker in markers:
+            try:
+                data = json.loads(marker.read_text(encoding="utf-8"))
+            except Exception as exc:
+                errors.append(f"{marker.name}: malformed marker ({type(exc).__name__})")
+                continue
+            if not isinstance(data, dict):
+                errors.append(f"{marker.name}: malformed marker (not an object)")
+                continue
+            pid = data.get("gateway_pid")
+            start = data.get("proc_start_ticks")
+            ticks = _proc_start_ticks(pid) if isinstance(pid, int) else None
+            alive = ticks is not None and isinstance(start, int) and ticks == start
+            if alive:
+                live.append({
+                    "profile": data.get("profile"),
+                    "gateway_pid": pid,
+                    "adapter_version": data.get("adapter_version"),
+                    "core_version": data.get("core_version"),
+                    "state": data.get("state") if data.get("state") in (
+                        "ok", "degraded", "disabled") else "degraded",
+                    "installed_at": data.get("installed_at"),
+                })
+            else:
+                stale += 1
+    if any(i["state"] == "disabled" for i in live):
+        state = "disabled"
+    elif any(i["state"] == "degraded" for i in live):
+        state = "degraded"
+    elif live:
+        state = "verified"
+    else:
+        state = "unverified"
+    return {
+        "state": state,
+        "live_instances": live,
+        "stale_markers": stale,
+        "errors": errors,
+    }
+
+
+@router.get("/limits")
+def get_limits() -> dict[str, Any]:
+    cfg = _runtime_config()
+    kanban = _kanban_section(cfg)
+
+    try:
+        enforcement = _enforcement_status(_dashboard_home())
+    except Exception as exc:  # read fail-open: absence of data is unverified
+        enforcement = {
+            "state": "unverified",
+            "live_instances": [],
+            "stale_markers": 0,
+            "errors": [f"enforcement marker scan failed: {type(exc).__name__}: {exc}"],
+        }
+
+    try:
+        from hermes_cli import kanban_db as kb
+
+        boot_fresh = _dispatcher_boot_fresh(Path(kb.kanban_home()))
+    except Exception:
+        boot_fresh = False
+
+    entries = [_global_limit_entry(key, kanban, boot_fresh=boot_fresh) for key in GLOBAL_LIMIT_KEYS]
+    entries.extend(
+        _pool_limit_entry(name, spec, enforcement_verified=enforcement["state"] == "verified")
+        for name, spec in _pool_specs(kanban).items()
+    )
+
+    current_board = (os.environ.get("HERMES_KANBAN_BOARD") or "").strip() or None
+    usage_errors: list[str] = []
+    usage: dict[str, Any] = {"pools": [], "by_backend": {}, "per_profile": []}
+    try:
+        usage.update(_pool_usage(kanban, current_board))
+    except Exception as exc:  # fail open for reads, never fabricate numbers
+        usage["pools_available"] = False
+        usage_errors.append(f"pool usage unavailable: {type(exc).__name__}: {exc}")
+    try:
+        total = _global_usage(current_board)
+        total["capacity"] = kanban.get("max_in_progress")
+        total["capacity_effective"] = total["capacity"] if boot_fresh else None
+        total["restart_required"] = not boot_fresh
+        usage["total"] = total
+    except Exception as exc:
+        usage_errors.append(f"total usage unavailable: {type(exc).__name__}: {exc}")
+    try:
+        per_profile_cap = kanban.get("max_in_progress_per_profile")
+        usage["per_profile"] = [
+            {
+                "profile": profile,
+                "used": counts["used"],
+                "waiting": counts["waiting"],
+                "capacity": per_profile_cap,
+                "capacity_effective": per_profile_cap if boot_fresh else None,
+                "restart_required": not boot_fresh,
+            }
+            for profile, counts in sorted(_per_profile_usage(current_board).items())
+        ]
+    except Exception as exc:
+        usage_errors.append(f"per-profile usage unavailable: {type(exc).__name__}: {exc}")
+    try:
+        usage["backlog"] = _backlog_usage(current_board)
+    except Exception as exc:
+        usage_errors.append(f"backlog usage unavailable: {type(exc).__name__}: {exc}")
+
+    return {
+        "limits": entries,
+        "usage": usage,
+        # Two independent enforcement layers: pool capacity grouping is never
+        # summed to claim the global boot cap, and vice versa.
+        "layers_independent": True,
+        "usage_errors": usage_errors,
+        # Observed ONLY from gateway-side adapter markers, never from config.
+        "enforcement": enforcement,
+    }
+
+
+# ---------------------------------------------------------------------------
+# PATCH /limits — canonical writer, strict whitelist, fail-closed
+# ---------------------------------------------------------------------------
+
+def _require_write_operator(request: Request) -> None:
+    """Capability check inside the existing local-operator auth boundary.
+
+    The core dashboard gate (legacy ``auth_middleware`` / OAuth
+    ``gated_auth_middleware``) authenticates every ``/api/*`` request and
+    records the verified identity as ``request.state.session`` or
+    ``request.state.token_authenticated`` — authentication alone is not
+    mutation authority, so this route re-asserts a verified identity before
+    writing. When no gate is active the boundary is the loopback/--insecure
+    local operator, the same boundary the core dashboard's own write routes
+    use. No new credential or token surface is introduced (identity gate
+    unchanged, no auth broadening).
+    """
+    if not bool(getattr(request.app.state, "auth_required", False)):
+        return
+    if getattr(request.state, "token_authenticated", False):
+        return
+    if getattr(request.state, "session", None) is not None:
+        return
+    raise HTTPException(
+        status_code=403,
+        detail="limit mutation requires the verified dashboard identity",
+    )
+
+
+def _validate_patch(payload: Any) -> tuple[str, int]:
+    if not isinstance(payload, dict):
+        raise HTTPException(status_code=400, detail="body must be {key, value}")
+    key = payload.get("key")
+    value = payload.get("value")
+    if not isinstance(key, str) or not key.strip():
+        raise HTTPException(status_code=400, detail="key must be a non-empty string")
+
+    allowed = key in GLOBAL_LIMIT_KEYS or POOL_CAPACITY_RE.match(key) is not None
+    if not allowed:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "key not whitelisted: only kanban.max_in_progress, "
+                "kanban.max_in_progress_per_profile, kanban.max_spawn, "
+                "kanban.dispatch_interval_seconds, kanban.failure_limit, "
+                "kanban.dispatch_stale_timeout_seconds and "
+                "capacity of existing kanban.worker_resources pools may be written"
+            ),
+        )
+
+    # bool is an int subclass and Hermes core coerces True -> 1: reject it.
+    # Reject 0/negative, floats (even integral), and every string form.
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise HTTPException(
+            status_code=400,
+            detail="value must be a JSON integer (bool, float and string forms are rejected)",
+        )
+    minimum = KEY_MINIMUMS.get(key, 1)
+    if value < minimum:
+        raise HTTPException(status_code=400, detail=f"value must be >= {minimum}")
+    return key, value
+
+
+def _canonical_write(key: str, value: int) -> dict[str, Any]:
+    """Read-modify-write through the canonical hermes_cli.config writer.
+
+    Mirrors ``set_config_value``'s core sequence exactly: fail-closed raw
+    read (``require_readable_config_before_write`` refuses to clobber an
+    unreadable/unparseable file), ``_set_nested`` (lists are never grown;
+    shadowing dotted-key writes raise), then raw-config-only atomic write
+    back (``_write_user_config``). No hand-rolled CAS, no shadow store.
+    Raises HTTPException before any write when validation fails.
+    """
+    from hermes_cli import config as hconfig
+
+    if hconfig.is_managed():
+        raise HTTPException(
+            status_code=503,
+            detail="configuration is externally managed; refusing config.yaml writes",
+        )
+
+    config_path = hconfig.get_config_path()
+    try:
+        raw = hconfig.require_readable_config_before_write(config_path)
+    except Exception as exc:
+        raise HTTPException(
+            status_code=503,
+            detail=f"config.yaml refused write (fail closed): {exc}",
+        ) from exc
+
+    match = POOL_CAPACITY_RE.match(key)
+    if match is not None:
+        pool = match.group(1)
+        pools = raw.get("kanban", {}).get("worker_resources") if isinstance(raw.get("kanban"), dict) else None
+        if not isinstance(pools, dict) or pool not in pools:
+            raise HTTPException(
+                status_code=400,
+                detail=f"unknown worker resource pool {pool!r}: writes only target existing pools, never create one",
+            )
+
+    try:
+        hconfig._set_nested(raw, key, value)
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(status_code=400, detail=f"config path rejected: {exc}") from exc
+
+    hconfig._write_user_config(config_path, raw)
+    return {"path": str(config_path)}
+
+
+@router.patch("/limits")
+def patch_limit(request: Request, payload: Any = Body(...)) -> dict[str, Any]:
+    _require_write_operator(request)
+    key, value = _validate_patch(payload)
+    write_info = _canonical_write(key, value)
+
+    cfg = _runtime_config()
+    kanban = _kanban_section(cfg)
+    match = POOL_CAPACITY_RE.match(key)
+    if match is not None:
+        # The whitelist guarantees the pool existed before this write.
+        spec = _pool_specs(kanban).get(match.group(1)) or {}
+        try:
+            enf_state = _enforcement_status(_dashboard_home())["state"]
+        except Exception:
+            enf_state = "unverified"
+        entry = _pool_limit_entry(match.group(1), spec,
+                                  enforcement_verified=enf_state == "verified")
+    else:
+        entry = _global_limit_entry(key, kanban)
+    return {"changed": True, "written_to": write_info["path"], "limit": entry}

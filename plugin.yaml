@@ -1,0 +1,21 @@
+name: hermes-kanban-capacity
+version: "0.8.0"
+requires_hermes: ">=0.23.5"
+description: "Kanban worker capacity surface: the capacity dashboard (saved-vs-effective caps, restart_required labelling, whitelist-guarded writes through the canonical config writer), the /kanban-usage direct gateway command (zero LLM turns), the bounded read-only usage engine, and the usage-report tool/skill."
+author: "Hermes Kanban Capacity"
+kind: backend
+# Single plugin since 2026-11-29 (maintainer decision): the former
+# `kanban-usage` plugin merged into this one. The dashboard extension
+# (dashboard/manifest.json + plugin_api.py + dist/) is loaded by the
+# dashboard plugin system from this same directory while the plugin is
+# enabled; register() in __init__.py provides the agent-side surfaces.
+# The usage engine (local_usage.py) is owned and shipped by this plugin.
+# Both /kanban-usage and the kanban_usage_summary tool call it in-process;
+# there is no second deployment copy and no subprocess indirection.
+provides_tools:
+  - kanban_usage_summary
+config_schema:
+  bridge_providers:
+    type: list
+    description: "Provider names whose loopback endpoints are host-declared cloud bridges: pool classification treats them as `cloud` and their model rows render the `(estimate)` marker. A list of provider-name strings; empty or unset keeps the fail-closed default (loopback = `local`, no estimate marker)."
+    default: []

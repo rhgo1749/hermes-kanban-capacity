@@ -1,0 +1,554 @@
+.hkc,
+.hkc * {
+  box-sizing: border-box;
+}
+
+.hkc {
+  width: 100%;
+  max-width: 1440px;
+  min-width: 0;
+  margin-inline: auto;
+  padding: 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  color: inherit;
+  background: transparent;
+  font: inherit;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.hkc h1,
+.hkc h2,
+.hkc h3,
+.hkc h4,
+.hkc p {
+  margin: 0;
+}
+
+.hkc-header {
+  display: flex;
+  min-width: 0;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.hkc-title-block {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.hkc h1 {
+  font-size: 24px;
+  line-height: 32px;
+  font-weight: 600;
+}
+
+.hkc-header-actions {
+  min-width: 0;
+  display: flex;
+  align-items: flex-end;
+  justify-content: flex-end;
+  gap: 12px;
+}
+
+.hkc-language-field {
+  min-width: 160px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 500;
+}
+
+.hkc-section {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.hkc h2 {
+  font-size: 18px;
+  line-height: 26px;
+  font-weight: 600;
+}
+
+.hkc-card {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid currentColor;
+  border-radius: 10px;
+  background: transparent;
+}
+
+.hkc-card-title {
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 600;
+}
+
+.hkc-top-grid,
+.hkc-bottom-grid {
+  min-width: 0;
+  display: grid;
+  gap: 16px;
+  align-items: start;
+}
+
+.hkc-top-grid {
+  grid-template-columns: minmax(0, 4fr) minmax(0, 8fr);
+}
+
+.hkc-bottom-grid {
+  grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+}
+
+.hkc-metric {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.hkc-metric-value {
+  max-width: 100%;
+  font-size: 28px;
+  line-height: 36px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.hkc-gauge {
+  width: 100%;
+  min-width: 0;
+}
+
+.hkc-gauge-track {
+  height: 10px;
+  overflow: hidden;
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  background: transparent;
+}
+
+.hkc-gauge-fill {
+  height: 100%;
+  border-inline-end: 1px solid currentColor;
+  background: currentColor;
+}
+
+.hkc-helper {
+  min-width: 0;
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+
+.hkc-status-list {
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.hkc-chip {
+  min-height: 24px;
+  max-width: 100%;
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 8px;
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  background: transparent;
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.hkc-chip-label {
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 600;
+}
+
+.hkc-chip-value {
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.hkc-pool-list {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+  gap: 12px;
+}
+
+.hkc-pool-row {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px;
+  border: 1px solid currentColor;
+  border-radius: 8px;
+}
+
+.hkc-pool-heading {
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.hkc-value-title {
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 600;
+}
+
+.hkc-identifier,
+.hkc-numeric {
+  font-variant-numeric: tabular-nums;
+}
+
+.hkc-identifier {
+  font-size: 14px;
+  line-height: 20px;
+  overflow-wrap: anywhere;
+}
+
+.hkc-profile-table {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.hkc-profile-row {
+  min-width: 0;
+  display: grid;
+  /* Tracks arrive from the JS column spec (one per column, set inline on
+     every row). Never hard-code a column count here — it desynced from the
+     rendered cells once already (Issue #17). */
+  grid-template-columns: var(--hkc-profile-tracks);
+  align-items: start;
+  gap: 12px;
+  padding: 12px 0;
+  border-bottom: 1px solid currentColor;
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.hkc-profile-head {
+  font-weight: 600;
+}
+
+/* Data cells right-align their values (align-items: flex-end); right-align
+   the numeric column headers to match so each header sits above its column
+   of numbers. The Profile column stays left to match .hkc-profile-id. */
+.hkc-profile-head > span {
+  text-align: right;
+}
+
+.hkc-profile-head > span:first-child {
+  text-align: left;
+}
+
+.hkc-profile-cell {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.hkc-cell-label {
+  display: none;
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 600;
+}
+
+.hkc-profile-id {
+  align-items: flex-start;
+  overflow-wrap: anywhere;
+}
+
+.hkc-profile-cap {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.hkc-settings-card {
+  align-items: stretch;
+}
+
+.hkc-setting-card {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 16px;
+  padding: 16px 0;
+  border-top: 1px solid currentColor;
+}
+
+.hkc-setting-summary,
+.hkc-setting-controls {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.hkc-setting-title {
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 600;
+}
+
+.hkc-key {
+  max-width: 100%;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 14px;
+  line-height: 20px;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.hkc-field-label {
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 500;
+}
+
+.hkc input[type="number"],
+.hkc select,
+.hkc button {
+  min-height: 44px;
+  max-width: 100%;
+  border: 1px solid currentColor;
+  border-radius: 6px;
+  padding: 10px 12px;
+  color: inherit;
+  background: transparent;
+  font: inherit;
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.hkc input[type="number"] {
+  width: 100%;
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.hkc select {
+  width: 100%;
+  min-width: 0;
+}
+
+/* The open option list is painted by the user agent on its default canvas,
+   not on the host surface the closed control inherits from — inherited host
+   text color can collapse to ~1.2:1 contrast there (Issue #25). Pair the
+   list with the UA's own system colors so it stays legible in any host
+   theme without hard-coding a palette. */
+.hkc select option {
+  color: CanvasText;
+  background-color: Canvas;
+}
+
+.hkc button {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.hkc button:disabled {
+  cursor: not-allowed;
+}
+
+.hkc button:focus-visible,
+.hkc input:focus-visible,
+.hkc select:focus-visible,
+.hkc summary:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+
+.hkc-editor-actions {
+  width: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.hkc-inline-message,
+.hkc-error,
+.hkc-success,
+.hkc-warning {
+  max-width: 100%;
+  font-size: 13px;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+}
+
+.hkc-error,
+.hkc-warning,
+.hkc-success {
+  padding: 10px 12px;
+  border: 1px solid currentColor;
+  border-radius: 6px;
+}
+
+.hkc-warning,
+.hkc-load-state {
+  align-items: flex-start;
+}
+
+.hkc-load-state button {
+  min-width: 120px;
+}
+
+.hkc-technical {
+  max-width: 100%;
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.hkc-technical summary {
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+  font-weight: 500;
+}
+
+.hkc-technical pre {
+  max-width: 100%;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: inherit;
+}
+
+.hkc-empty {
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.hkc-locale-feedback {
+  min-height: 18px;
+}
+
+@media (max-width: 899px) {
+  .hkc {
+    padding: 20px;
+  }
+
+  .hkc-top-grid,
+  .hkc-bottom-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .hkc-profile-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .hkc-setting-card {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 479px) {
+  .hkc {
+    padding: 16px;
+  }
+
+  .hkc-header {
+    flex-direction: column;
+  }
+
+  .hkc-header-actions {
+    width: 100%;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-items: stretch;
+  }
+
+  .hkc-language-field {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .hkc-pool-list {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .hkc-profile-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
+
+  .hkc-profile-head {
+    display: none;
+  }
+
+  .hkc-profile-cell {
+    flex-direction: row;
+    justify-content: space-between;
+    align-items: flex-start;
+    text-align: right;
+  }
+
+  .hkc-cell-label {
+    display: inline;
+    text-align: left;
+  }
+
+  .hkc-profile-cap {
+    align-items: flex-end;
+  }
+
+  .hkc-setting-card {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (min-width: 900px) and (max-width: 1439px) {
+  .hkc {
+    max-width: 1200px;
+  }
+}
+
+@media (min-width: 1440px) {
+  .hkc {
+    max-width: 1440px;
+  }
+
+  .hkc-top-grid,
+  .hkc-bottom-grid {
+    gap: 24px;
+  }
+}

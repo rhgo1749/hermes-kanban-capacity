@@ -1,0 +1,13 @@
+[project]
+name = "hermes-kanban-capacity"
+version = "0.8.0"
+description = "Standalone Hermes Kanban worker-capacity control surface and read-only worker usage observability. Depends only on Hermes Core (including its Kanban subsystem)."
+requires-python = ">=3.11,<3.15"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.uv]
+# Hermes Core is provided by the pinned checkout on PYTHONPATH in CI; it is
+# deliberately not a package dependency of this repository. This repository is
+# a deployable plugin tree, not an installable Python package (no build).

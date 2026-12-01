@@ -1,0 +1,774 @@
+"""Executable contract tests for the Hermes Kanban Capacity control surface.
+
+Standalone module: requires only Hermes importable on ``sys.path`` (the
+ordinary repo pattern — run with PYTHONPATH at the Hermes checkout) plus
+fastapi TestClient, following the core
+``tests/plugins/test_kanban_dashboard_plugin.py`` pattern. It deliberately
+uses NO worker-confinement fixture helpers: it must run green inside a
+Kanban-managed session.
+
+What this module owns:
+  * identity — manifest, plugin loader name and API route share one identity
+  * saved-vs-effective semantics for the two independent enforcement layers
+    (marker-observed pool enforcement vs boot-loaded global dispatcher
+    settings) and the enforcement-marker contract of Issue #19
+  * write boundary — strict whitelist, fail-closed validation, canonical
+    writer, unrelated config sections byte-preserved, verified-identity gate
+  * pool usage — per-pool used counts from the plugin's own admission
+    semantics (running tasks across every board DB, classified by glob +
+    active-model backend), and honest fail-open on invalid pool config
+
+The pool membership + usage semantics (``admission.py``) are covered by
+``tests/test_pool_admission.py``; the no-core-override load boundary is
+covered by ``tests/test_registration_stock_hermes.py``.
+"""
+from __future__ import annotations
+
+import hashlib
+import importlib.util
+import json
+import os
+import shutil
+import time
+import sqlite3
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+pytest.importorskip("fastapi")
+from fastapi import FastAPI  # noqa: E402
+from fastapi.testclient import TestClient  # noqa: E402
+
+pytest.importorskip("hermes_cli.config")
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+PLUGIN_API_PATH = REPO_ROOT / "dashboard" / "plugin_api.py"
+PREFIX = "/api/plugins/hermes-kanban-capacity"
+
+FIXTURE_CONFIG = """\
+kanban:
+  max_in_progress: 16
+  max_in_progress_per_profile: 8
+  max_spawn: 8
+  dispatch_interval_seconds: 30
+  failure_limit: 3
+  dispatch_stale_timeout_seconds: 900
+  worker_resources:
+    local-serial-llm:
+      capacity: 5
+      backend: local
+      assignees:
+        - tester-*
+    cloud-parallel-llm:
+      capacity: 12
+      backend: cloud
+      assignees:
+        - tester-*
+tools:
+  sentinel:
+    keep: exact-value-42
+custom_providers:
+  - name: keep-me
+"""
+
+
+def _load_plugin_api():
+    spec = importlib.util.spec_from_file_location("hermes_kanban_capacity_plugin_test", PLUGIN_API_PATH)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _config_sha(home: Path) -> str:
+    return hashlib.sha256((home / "config.yaml").read_bytes()).hexdigest()
+
+
+def _seed_running_tasks(count: int, start: int = 0) -> list[str]:
+    from hermes_cli import kanban_db as kb
+
+    ids: list[str] = []
+    conn = sqlite3.connect(str(kb.kanban_db_path()))
+    conn.row_factory = sqlite3.Row
+    try:
+        for i in range(count):
+            task_id = kb.create_task(
+                conn,
+                title=f"limits-fixture-task-{start + i}",
+                assignee=f"tester-{start + i}",
+                created_by="hermes-kanban-capacity-tests",
+            )
+            conn.execute(
+                "UPDATE tasks SET status = 'running', worker_pid = ? WHERE id = ?",
+                (str(os.getpid()), task_id),
+            )
+            conn.commit()
+            ids.append(task_id)
+    finally:
+        conn.close()
+    return ids
+
+
+def _seed_tasks_with_statuses(spec: list[tuple[str, str]]) -> None:
+    """Create tasks and force each to ``(status, assignee)`` for backlog reads."""
+    from hermes_cli import kanban_db as kb
+
+    conn = sqlite3.connect(str(kb.kanban_db_path()))
+    try:
+        for i, (status, assignee) in enumerate(spec):
+            task_id = kb.create_task(
+                conn,
+                title=f"limits-backlog-task-{i}",
+                assignee=assignee,
+                created_by="hermes-kanban-capacity-tests",
+            )
+            conn.execute(
+                "UPDATE tasks SET status = ? WHERE id = ?", (status, task_id)
+            )
+            conn.commit()
+    finally:
+        conn.close()
+
+
+@pytest.fixture
+def limits_home(tmp_path, monkeypatch):
+    """Isolated HERMES_HOME + kanban home with the fixture pool config.
+
+    ``tester-3`` gets a profile config whose provider classifies as cloud;
+    the other tester profiles have no config and classify ``unknown``,
+    which the local pool counts fail-closed.
+    """
+    home = tmp_path / "hermes-home"
+    home.mkdir()
+
+    (home / "config.yaml").write_text(FIXTURE_CONFIG, encoding="utf-8")
+    cloud_profile = home / "profiles" / "tester-3"
+    cloud_profile.mkdir(parents=True)
+    (cloud_profile / "config.yaml").write_text(
+        "model:\n  provider: openrouter-codex\n  default: some-cloud-model\n",
+        encoding="utf-8",
+    )
+
+    monkeypatch.setenv("HERMES_HOME", str(home))
+    monkeypatch.setenv("HERMES_KANBAN_HOME", str(home))
+    monkeypatch.setenv("HERMES_KANBAN_WORKSPACES_ROOT", str(tmp_path / "workspaces"))
+    for var in (
+        "HERMES_KANBAN_DB",
+        "HERMES_KANBAN_BOARD",
+        "HERMES_KANBAN_TASK",
+        "HERMES_KANBAN_RUN_ID",
+        "HERMES_TENANT",
+        # The fixture simulates the dispatcher-owning process, not a spawned
+        # descendant worker: lift the descendant Kanban-path fence for the
+        # isolated root only (the real board lineage stays untouched).
+        "HERMES_DELEGATED_CHILD_CONTEXT",
+    ):
+        monkeypatch.delenv(var, raising=False)
+    from hermes_cli import kanban_db_connect as kbc
+
+    kbc.init_db()
+    return home
+
+
+def _make_client(auth_required: bool = False, verified_identity=None) -> TestClient:
+    api = _load_plugin_api()
+    app = FastAPI()
+    app.state.auth_required = auth_required
+    if verified_identity is not None:
+        @app.middleware("http")
+        async def _simulated_core_gate(request, call_next):  # pragma: no cover - shim
+            # Simulates the core dashboard gate having already VERIFIED the
+            # identity (that is what sets request.state.session upstream).
+            request.state.session = verified_identity
+            return await call_next(request)
+    app.include_router(api.router, prefix=PREFIX)
+    return TestClient(app)
+
+
+# ---------------------------------------------------------------------------
+# Identity — manifest, loader name, API route
+# ---------------------------------------------------------------------------
+
+def test_plugin_identity_manifest_and_api_route(limits_home):
+    """The manifest, plugin loader name and API route share one identity."""
+    manifest_path = REPO_ROOT / "dashboard" / "manifest.json"
+    plugin_path = REPO_ROOT / "plugin.yaml"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+
+    assert "name: hermes-kanban-capacity" in plugin_path.read_text(encoding="utf-8")
+    assert manifest["name"] == "hermes-kanban-capacity"
+    assert manifest["label"] == "kanban-capacity"
+    assert manifest["tab"] == {
+        "path": "/hermes-kanban-capacity",
+        "position": "end",
+    }
+    assert manifest["icon"] == "Gauge"
+
+    client = _make_client()
+    assert client.get(PREFIX + "/limits").status_code == 200
+    assert client.get("/api/plugins/capacity-limits/limits").status_code == 404
+
+
+# ---------------------------------------------------------------------------
+# GET /limits — saved-vs-effective semantics
+# ---------------------------------------------------------------------------
+
+def test_get_limits_labels_saved_vs_effective_per_layer(limits_home):
+    client = _make_client()
+    response = client.get(PREFIX + "/limits")
+    assert response.status_code == 200
+    body = response.json()
+
+    by_key = {entry["key"]: entry for entry in body["limits"]}
+    for key in (
+        "kanban.max_in_progress",
+        "kanban.max_in_progress_per_profile",
+        "kanban.max_spawn",
+    ):
+        entry = by_key[key]
+        assert entry["saved"] is not None, key
+        # A configured cap has no "default for unset" to show.
+        assert "default_when_unset" not in entry, key
+        # No public seam exposes the boot-loaded value: it must NOT be
+        # fabricated from the saved YAML.
+        assert entry["effective"] is None, key
+        assert entry["restart_required"] is True, key
+        assert "boot" in entry["reason"], key
+
+    for pool in ("local-serial-llm", "cloud-parallel-llm"):
+        entry = by_key[f"kanban.worker_resources.{pool}.capacity"]
+        # Issue #19: this plugin never enforces pool capacity and cannot
+        # observe gateway adapters — effective is never fabricated from the
+        # saved YAML, and restart semantics are unknown (None), not asserted.
+        assert entry["effective"] is None, pool
+        assert entry["restart_required"] is None, pool
+        assert "adapter" in entry["reason"], pool
+        # Config-declared backend rides with the limit so the purpose hint
+        # renders even when pool usage is unavailable.
+        assert entry["backend"] == ("local" if pool.startswith("local") else "cloud"), pool
+
+    # Independent layers: the global cap is the boot key, never a pool sum
+    # (fixture pool sums to 17, global saved is 16).
+    total = body["usage"]["total"]
+    assert total["capacity"] == 16
+    assert body["layers_independent"] is True
+
+
+def test_backlog_counts_ready_and_review_and_excludes_todo_triage(limits_home):
+    """Queue backlog = the statuses that consume the dispatcher spawn budget.
+
+    ``todo``/``triage`` are not dispatchable yet and must not inflate the
+    number (Issue #9).
+    """
+    _seed_tasks_with_statuses([
+        ("ready", "tester-backlog"),
+        ("ready", "tester-backlog"),
+        ("review", "tester-backlog"),
+        ("todo", "tester-backlog"),
+        ("triage", "tester-other"),
+    ])
+    body = _make_client().get(PREFIX + "/limits").json()
+    assert body["usage"]["backlog"] == {"ready": 2, "review": 1, "total": 3}
+
+    per = {e["profile"]: e for e in body["usage"]["per_profile"]}
+    assert per["tester-backlog"]["waiting"] == 3
+    assert per["tester-backlog"]["used"] == 0
+    # triage-only profiles never appear as waiting.
+    assert "tester-other" not in per
+
+
+def test_unset_global_cap_reports_memory_derived_default(limits_home):
+    """Unset is not unlimited: the public Core memory-derived default must
+    surface as ``default_when_unset`` — and never as ``effective``."""
+    cfg = limits_home / "config.yaml"
+    cfg.write_text(
+        FIXTURE_CONFIG.replace("  max_in_progress: 16\n", ""), encoding="utf-8"
+    )
+    body = _make_client().get(PREFIX + "/limits").json()
+    by_key = {e["key"]: e for e in body["limits"]}
+    entry = by_key["kanban.max_in_progress"]
+    assert entry["saved"] is None
+    derived = entry.get("default_when_unset")
+    # On Linux: clamp(MemTotal/guard, floor, ceiling). Other platforms may
+    # honestly report None; a fabricated or live-value claim is not allowed.
+    assert derived is None or (isinstance(derived, int) and not isinstance(derived, bool) and derived >= 1)
+    assert entry["effective"] is None
+    # Only the unset global cap carries the derived default.
+    assert "default_when_unset" not in by_key["kanban.max_spawn"]
+
+
+def test_boot_fresh_entry_publishes_saved_as_effective_without_restart():
+    """When the enforcing dispatcher demonstrably booted the current config,
+    the saved value IS the live boot value: publish it and drop the restart
+    claim. Unset caps still never publish an effective value."""
+    api = _load_plugin_api()
+    kanban = {"max_in_progress": 17, "max_spawn": 8}
+    fresh = api._global_limit_entry("kanban.max_in_progress", kanban, boot_fresh=True)
+    assert fresh["saved"] == 17 and fresh["effective"] == 17
+    assert fresh["restart_required"] is False
+    assert "identical to the saved one" in fresh["reason"]
+    stale = api._global_limit_entry("kanban.max_in_progress", kanban, boot_fresh=False)
+    assert stale["effective"] is None and stale["restart_required"] is True
+    unset = api._global_limit_entry("kanban.max_in_progress", {}, boot_fresh=True)
+    assert unset["effective"] is None
+    assert unset["restart_required"] is False
+    assert "default_when_unset" in unset
+
+
+def test_dispatcher_boot_fresh_fails_closed_without_lock(tmp_path):
+    api = _load_plugin_api()
+    assert api._dispatcher_boot_fresh(tmp_path) is False
+
+
+def _fake_boot_holder(monkeypatch, api, home: Path, boot_epoch: float):
+    """Pin the observation seams: holder pid, its start epoch, its home."""
+    import os as _os
+    import time as _time
+
+    uptime = float(Path("/proc/uptime").read_text(encoding="utf-8").split()[0])
+    ticks = (boot_epoch - (_time.time() - uptime)) * _os.sysconf("SC_CLK_TCK")
+    monkeypatch.setattr(api, "_lock_holder_pid", lambda p: 4242)
+    monkeypatch.setattr(api, "_proc_start_ticks", lambda pid: int(ticks))
+    monkeypatch.setattr(api, "_process_hermes_home", lambda pid: home)
+
+
+def _write_boot_copy(home: Path, name: str, body: str, mtime: float) -> None:
+    backups = home / "backups" / "config"
+    backups.mkdir(parents=True, exist_ok=True)
+    path = backups / name
+    path.write_text(body, encoding="utf-8")
+    os.utime(path, (mtime, mtime))
+
+
+def test_dispatcher_boot_fresh_compares_boot_copy_content(tmp_path, monkeypatch):
+    """Content, not mtime: Core rewrites config.yaml at boot, so freshness is
+    decided by the last-known-good copies' kanban sections."""
+    api = _load_plugin_api()
+    home = tmp_path / "home"
+    home.mkdir()
+    (home / "config.yaml").write_text("kanban:\n  max_in_progress: 17\n", encoding="utf-8")
+    now = time.time()
+    boot_epoch = now - 300.0
+    _write_boot_copy(home, "config.yaml.good.20260101-000000",
+                     "kanban:\n  max_in_progress: 17\n", now - 200.0)
+    _fake_boot_holder(monkeypatch, api, home, boot_epoch)
+    assert api._dispatcher_boot_fresh(tmp_path) is True
+    # A save after boot that no boot copy reflects is stale, never fresh.
+    (home / "config.yaml").write_text("kanban:\n  max_in_progress: 20\n", encoding="utf-8")
+    assert api._dispatcher_boot_fresh(tmp_path) is False
+
+
+def test_dispatcher_boot_fresh_survives_normalisation_rewrite(tmp_path, monkeypatch):
+    """A post-boot rewrite outside the kanban section (Core normalisation)
+    must not resurrect the restart claim."""
+    api = _load_plugin_api()
+    home = tmp_path / "home"
+    home.mkdir()
+    (home / "config.yaml").write_text(
+        "kanban:\n  max_in_progress: 17\nother:\n  touched: true\n", encoding="utf-8"
+    )
+    now = time.time()
+    _write_boot_copy(home, "config.yaml.good.20260101-000000",
+                     "kanban:\n  max_in_progress: 17\n", now - 200.0)
+    _fake_boot_holder(monkeypatch, api, home, now - 300.0)
+    assert api._dispatcher_boot_fresh(tmp_path) is True
+
+
+def test_dispatcher_boot_fresh_requires_copy_evidence(tmp_path, monkeypatch):
+    api = _load_plugin_api()
+    home = tmp_path / "home"
+    home.mkdir()
+    (home / "config.yaml").write_text("kanban:\n  max_in_progress: 17\n", encoding="utf-8")
+    _fake_boot_holder(monkeypatch, api, home, time.time() - 300.0)
+    # Holder observed, but no last-known-good copies at all: unobservable.
+    assert api._dispatcher_boot_fresh(tmp_path) is False
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="requires /proc and flock")
+def test_lock_holder_pid_matches_the_real_flock_owner(tmp_path):
+    import fcntl
+
+    api = _load_plugin_api()
+    lock = tmp_path / ".dispatcher.lock"
+    with lock.open("w") as handle:
+        fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        assert api._lock_holder_pid(lock) == os.getpid()
+    assert api._lock_holder_pid(lock) is None
+
+
+def test_get_limits_reports_boot_applied_when_holder_is_fresh(limits_home, monkeypatch):
+    api = _load_plugin_api()
+    monkeypatch.setattr(api, "_dispatcher_boot_fresh", lambda root: True)
+    app = FastAPI()
+    app.state.auth_required = False
+    app.include_router(api.router, prefix=PREFIX)
+    body = TestClient(app).get(PREFIX + "/limits").json()
+    by_key = {e["key"]: e for e in body["limits"]}
+    entry = by_key["kanban.max_in_progress"]
+    assert entry["saved"] == 16 and entry["effective"] == 16
+    assert entry["restart_required"] is False
+    assert body["usage"]["total"]["capacity_effective"] == 16
+    assert body["usage"]["total"]["restart_required"] is False
+    for row in body["usage"]["per_profile"]:
+        assert row["capacity_effective"] == row["capacity"]
+        assert row["restart_required"] is False
+
+
+def test_dispatcher_timing_keys_are_listed_with_boot_semantics(limits_home):
+    """Issue #11: the three dispatcher-timing keys are exposed as boot-loaded
+    settings - saved shown, effective honestly unavailable, restart required."""
+    body = _make_client().get(PREFIX + "/limits").json()
+    by_key = {e["key"]: e for e in body["limits"]}
+    for key, saved in (
+        ("kanban.dispatch_interval_seconds", 30),
+        ("kanban.failure_limit", 3),
+        ("kanban.dispatch_stale_timeout_seconds", 900),
+    ):
+        entry = by_key[key]
+        assert entry["saved"] == saved, key
+        assert entry["effective"] is None, key
+        assert entry["restart_required"] is True, key
+        assert "boot" in entry["reason"], key
+        assert "default_when_unset" not in entry, key
+
+
+def test_stale_timeout_zero_is_a_valid_write_and_others_floor_at_one(limits_home):
+    """0 is the documented 'disable stale detection' value for
+    dispatch_stale_timeout_seconds; the other timing keys reject 0."""
+    client = _make_client()
+    ok = client.patch(
+        PREFIX + "/limits",
+        json={"key": "kanban.dispatch_stale_timeout_seconds", "value": 0},
+    )
+    assert ok.status_code == 200
+    assert ok.json()["limit"]["saved"] == 0
+    listed = {e["key"]: e for e in client.get(PREFIX + "/limits").json()["limits"]}
+    assert listed["kanban.dispatch_stale_timeout_seconds"]["saved"] == 0
+
+    before_sha = _config_sha(limits_home)
+    rejected = client.patch(
+        PREFIX + "/limits", json={"key": "kanban.dispatch_interval_seconds", "value": 0}
+    )
+    assert rejected.status_code == 400
+    assert ">= 1" in rejected.json()["detail"]
+    assert _config_sha(limits_home) == before_sha
+
+
+def test_unset_dispatcher_timing_keys_report_merged_core_defaults(limits_home):
+    """Unset timing keys stay truthful through the merged config: all three
+    timing keys carry concrete values in Core's DEFAULT_CONFIG (60 / 2 /
+    14400), which load_config() merges, so they surface as saved - the value
+    a fresh boot applies - and never as effective."""
+    cfg = limits_home / "config.yaml"
+    text = cfg.read_text(encoding="utf-8")
+    for line in ("  dispatch_interval_seconds: 30\n", "  failure_limit: 3\n",
+                 "  dispatch_stale_timeout_seconds: 900\n"):
+        text = text.replace(line, "")
+    cfg.write_text(text, encoding="utf-8")
+
+    body = _make_client().get(PREFIX + "/limits").json()
+    by_key = {e["key"]: e for e in body["limits"]}
+    for key, merged_default in (
+        ("kanban.dispatch_interval_seconds", 60),      # Core DEFAULT_CONFIG
+        ("kanban.failure_limit", 2),                   # Core DEFAULT_CONFIG
+        ("kanban.dispatch_stale_timeout_seconds", 14400),  # Core DEFAULT_CONFIG
+    ):
+        entry = by_key[key]
+        assert entry["saved"] == merged_default, key
+        assert "default_when_unset" not in entry, key
+        assert entry["effective"] is None, key
+
+
+def test_boot_saved_vs_effective_survives_write(limits_home):
+    from gateway.kanban_watchers_dispatcher import _resolve_dispatcher_settings
+    from hermes_cli import kanban_db as kb
+    from hermes_cli.config import load_config
+
+    client = _make_client()
+    kanban_cfg = dict(load_config().get("kanban") or {})
+    boot = _resolve_dispatcher_settings(kanban_cfg, kb)
+    assert boot.max_in_progress == 16
+
+    patched = client.patch(PREFIX + "/limits", json={"key": "kanban.max_in_progress", "value": 20})
+    assert patched.status_code == 200
+    entry = patched.json()["limit"]
+    assert entry["saved"] == 20
+    assert entry["effective"] is None
+    assert entry["restart_required"] is True
+
+    # The boot-loaded settings object keeps the OLD value: no public seam
+    # retro-applies the write, and the endpoint never fabricates 20 as
+    # effective.
+    assert boot.max_in_progress == 16
+    listed = {e["key"]: e for e in client.get(PREFIX + "/limits").json()["limits"]}
+    assert listed["kanban.max_in_progress"]["saved"] == 20
+    assert listed["kanban.max_in_progress"]["effective"] is None
+
+    # A fresh fixture boot picks up the saved value (boot-load semantics).
+    fresh = _resolve_dispatcher_settings(dict(load_config().get("kanban") or {}), kb)
+    assert fresh.max_in_progress == 20
+
+
+# ---------------------------------------------------------------------------
+# Denied/malformed writes: rejected + config byte-untouched
+# ---------------------------------------------------------------------------
+
+BAD_WRITES = [
+    pytest.param({"key": "kanban.max_in_progress", "value": True}, id="bool-true"),
+    pytest.param({"key": "kanban.max_in_progress", "value": 0}, id="zero"),
+    pytest.param({"key": "kanban.max_in_progress", "value": -5}, id="negative"),
+    pytest.param({"key": "kanban.max_spawn", "value": 2.5}, id="float"),
+    pytest.param({"key": "kanban.max_spawn", "value": "6"}, id="int-string"),
+    pytest.param({"key": "kanban.max_spawn", "value": "abc"}, id="non-int-string"),
+    pytest.param({"key": "kanban.nonexistent_dispatch_setting", "value": 5}, id="unknown-key"),
+    pytest.param({"key": "kanban.dispatch_interval_seconds", "value": 7.5}, id="interval-float"),
+    pytest.param({"key": "kanban.dispatch_stale_timeout_seconds", "value": -1}, id="stale-negative"),
+    pytest.param({"key": "kanban.failure_limit", "value": 0}, id="failure-limit-zero"),
+    pytest.param({"key": "tools.sentinel.keep", "value": 3}, id="non-kanban-key"),
+    pytest.param(
+        {"key": "kanban.worker_resources.nonexistent-pool.capacity", "value": 7},
+        id="unknown-pool-never-created",
+    ),
+    pytest.param({"key": "kanban.worker_resources.local-serial-llm.enabled", "value": 1}, id="pool-subkey"),
+    pytest.param({"key": "", "value": 4}, id="empty-key"),
+]
+
+
+@pytest.mark.parametrize("payload", BAD_WRITES)
+def test_denied_or_malformed_writes_leave_config_untouched(limits_home, payload):
+    client = _make_client()
+    before_sha = _config_sha(limits_home)
+    response = client.patch(PREFIX + "/limits", json=payload)
+    assert response.status_code in (400, 422), (payload, response.status_code)
+    assert _config_sha(limits_home) == before_sha, "rejected write must not touch config.yaml"
+
+    body = client.get(PREFIX + "/limits").json()
+    saved = {entry["key"]: entry["saved"] for entry in body["limits"]}
+    assert saved["kanban.max_in_progress"] == 16
+    assert saved["kanban.max_spawn"] == 8
+    assert saved["kanban.worker_resources.local-serial-llm.capacity"] == 5
+    assert "kanban.worker_resources.nonexistent-pool.capacity" not in saved
+
+
+def test_allowed_write_preserves_unrelated_sections(limits_home):
+    import yaml
+
+    client = _make_client()
+    before_path = limits_home / "config.yaml"
+    before_doc = yaml.safe_load(before_path.read_text(encoding="utf-8"))
+
+    patched = client.patch(
+        PREFIX + "/limits",
+        json={"key": "kanban.worker_resources.cloud-parallel-llm.capacity", "value": 9},
+    )
+    assert patched.status_code == 200
+
+    after_doc = yaml.safe_load(before_path.read_text(encoding="utf-8"))
+    assert after_doc["tools"] == before_doc["tools"], "unrelated sections byte-preserved"
+    assert after_doc["custom_providers"] == before_doc["custom_providers"]
+    assert after_doc["kanban"]["max_in_progress"] == 16
+    assert after_doc["kanban"]["max_in_progress_per_profile"] == 8
+    assert after_doc["kanban"]["max_spawn"] == 8
+    assert after_doc["kanban"]["dispatch_interval_seconds"] == 30
+    assert after_doc["kanban"]["failure_limit"] == 3
+    assert after_doc["kanban"]["dispatch_stale_timeout_seconds"] == 900
+    assert after_doc["kanban"]["worker_resources"]["local-serial-llm"] == \
+        before_doc["kanban"]["worker_resources"]["local-serial-llm"]
+    assert after_doc["kanban"]["worker_resources"]["cloud-parallel-llm"]["capacity"] == 9
+    # Assignee globs/backend selectors survive unchanged (never rewritten).
+    assert after_doc["kanban"]["worker_resources"]["cloud-parallel-llm"]["assignees"] == \
+        before_doc["kanban"]["worker_resources"]["cloud-parallel-llm"]["assignees"]
+
+
+# ---------------------------------------------------------------------------
+# Capability gate — identity gate authenticates; mutation re-asserts
+# ---------------------------------------------------------------------------
+
+def test_mutation_requires_verified_identity_when_dashboard_gated(limits_home):
+    payload = {"key": "kanban.max_spawn", "value": 4}
+    before_sha = _config_sha(limits_home)
+
+    gated_client = _make_client(auth_required=True)
+    denied = gated_client.patch(PREFIX + "/limits", json=payload)
+    assert denied.status_code == 403
+    assert _config_sha(limits_home) == before_sha
+
+    allowed = _make_client(
+        auth_required=True, verified_identity=SimpleNamespace(sub="operator")
+    ).patch(PREFIX + "/limits", json=payload)
+    assert allowed.status_code == 200
+    assert allowed.json()["limit"]["saved"] == 4
+
+    # Reads stay available to any authenticated (or ungated local) caller.
+    assert gated_client.get(PREFIX + "/limits").status_code == 200
+
+
+# ---------------------------------------------------------------------------
+# Pool usage — native admission semantics, honest fail-open
+# ---------------------------------------------------------------------------
+
+def test_pool_usage_splits_by_backend(limits_home):
+    """Per-pool used comes from running tasks classified by the plugin's own
+    membership rules: glob + active-model backend. Profiles without a
+    resolvable backend count toward the LOCAL pool fail-closed (never
+    silently overrun scarce hardware by defaulting to cloud) and are
+    excluded from the cloud pool."""
+    _seed_running_tasks(3)           # tester-0..2 -> backend unknown -> local
+    _seed_running_tasks(1, start=3)  # tester-3  -> cloud profile config
+    body = _make_client().get(PREFIX + "/limits").json()
+    by_pool = {p["pool"]: p for p in body["usage"]["pools"]}
+    assert by_pool["local-serial-llm"]["backend"] == "local"
+    assert by_pool["cloud-parallel-llm"]["backend"] == "cloud"
+    assert by_pool["local-serial-llm"]["used"] == 3
+    assert by_pool["cloud-parallel-llm"]["used"] == 1
+    assert body["usage"]["by_backend"]["local"]["used"] == 3
+    assert body["usage"]["by_backend"]["cloud"]["used"] == 1
+
+
+def test_invalid_pool_config_reports_pools_unavailable_without_fabrication(limits_home):
+    """A malformed worker_resources block: the endpoint stays 200, pools are
+    explicitly unavailable with a reason, and no usage number is invented."""
+    (limits_home / "config.yaml").write_text(
+        FIXTURE_CONFIG.replace("capacity: 5", 'capacity: "five"'),
+        encoding="utf-8",
+    )
+    response = _make_client().get(PREFIX + "/limits")
+    assert response.status_code == 200
+    body = response.json()
+    usage = body["usage"]
+    assert usage["pools_available"] is False
+    assert usage["pools"] == []
+    assert usage["by_backend"] == {}
+    assert any("pool usage unavailable" in err for err in body["usage_errors"])
+
+    # Saved limits are served truthfully as the literal config value (the
+    # malformed string stays visible, not hidden); no usage number fabricated.
+    by_key = {entry["key"]: entry for entry in body["limits"]}
+    assert by_key["kanban.worker_resources.local-serial-llm.capacity"]["saved"] == "five"
+    assert by_key["kanban.worker_resources.cloud-parallel-llm.capacity"]["saved"] == 12
+    assert "total" in usage  # global layer is Core-only and stays available
+
+# ---------------------------------------------------------------------------
+# Enforcement markers (Issue #19) — observation, never inference
+# ---------------------------------------------------------------------------
+
+_MARKER_REL = Path("plugin-data") / "kanban-pool-admission" / "instances"
+
+
+def _write_marker(home: Path, name: str, *, pid, start, state="ok", profile=None):
+    root = home / _MARKER_REL
+    root.mkdir(parents=True, exist_ok=True)
+    (root / name).write_text(json.dumps({
+        "gateway_pid": pid,
+        "proc_start_ticks": start,
+        "state": state,
+        "adapter_version": "0.1.0",
+        "core_version": "0.23.5",
+        "installed_at": "2026-11-29T00:00:00Z",
+        "profile": profile,
+    }), encoding="utf-8")
+
+
+def _own_ticks():
+    api = _load_plugin_api()
+    ticks = api._proc_start_ticks(os.getpid())
+    assert ticks is not None, "test requires /proc (Linux)"
+    return ticks
+
+
+def _enforcement(body):
+    return body["enforcement"]
+
+
+def test_no_saved_equals_effective_claim_can_return():
+    """Regression guard (Issue #19): the fabricated pool claim 'saved ==
+    effective / live on the next claim' must never return to the backend."""
+    source = (REPO_ROOT / "dashboard" / "plugin_api.py").read_text(encoding="utf-8")
+    assert "saved == effective" not in source
+    assert "next claim without a restart" not in source
+
+
+def test_enforcement_unverified_without_markers(limits_home):
+    body = _make_client().get(PREFIX + "/limits").json()
+    enf = _enforcement(body)
+    assert enf["state"] == "unverified"
+    assert enf["live_instances"] == []
+    assert enf["stale_markers"] == 0
+
+
+def test_enforcement_verified_with_live_gateway_marker(limits_home):
+    _write_marker(limits_home, "default.json", pid=os.getpid(), start=_own_ticks())
+    body = _make_client().get(PREFIX + "/limits").json()
+    enf = _enforcement(body)
+    assert enf["state"] == "verified"
+    assert len(enf["live_instances"]) == 1
+    assert enf["live_instances"][0]["gateway_pid"] == os.getpid()
+
+
+def test_verified_marker_publishes_pool_effective(limits_home):
+    """With a LIVE gateway-side admission marker observed, the gate re-reads
+    config at claim time, so effective == saved and no restart is required.
+    Without the marker (other tests) effective stays null."""
+    _write_marker(limits_home, "default.json", pid=os.getpid(), start=_own_ticks())
+    body = _make_client().get(PREFIX + "/limits").json()
+    by_key = {e["key"]: e for e in body["limits"]}
+    entry = by_key["kanban.worker_resources.local-serial-llm.capacity"]
+    assert entry["effective"] == entry["saved"] == 5
+    assert entry["restart_required"] is False
+    # Global boot-loaded keys keep their distinct semantics regardless.
+    gk = by_key["kanban.max_in_progress"]
+    assert gk["effective"] is None and gk["restart_required"] is True
+
+
+def test_enforcement_marker_with_mismatched_starttime_is_stale(limits_home):
+    """PID reuse must not fake liveness: same pid, wrong starttime = dead."""
+    _write_marker(limits_home, "reused.json",
+                  pid=os.getpid(), start=_own_ticks() + 12345)
+    body = _make_client().get(PREFIX + "/limits").json()
+    enf = _enforcement(body)
+    assert enf["state"] == "unverified"
+    assert enf["stale_markers"] == 1
+    assert enf["live_instances"] == []
+
+
+def test_enforcement_state_precedence_degraded_then_disabled(limits_home):
+    ticks = _own_ticks()
+    _write_marker(limits_home, "a.json", pid=os.getpid(), start=ticks, state="ok")
+    _write_marker(limits_home, "b.json", pid=os.getpid(), start=ticks, state="degraded")
+    body = _make_client().get(PREFIX + "/limits").json()
+    assert _enforcement(body)["state"] == "degraded"
+    _write_marker(limits_home, "c.json", pid=os.getpid(), start=ticks, state="disabled")
+    body = _make_client().get(PREFIX + "/limits").json()
+    assert _enforcement(body)["state"] == "disabled"
+
+
+def test_enforcement_scans_profile_homes(limits_home):
+    profile_home = limits_home / "profiles" / "worker-a"
+    _write_marker(profile_home, "gw.json",
+                  pid=os.getpid(), start=_own_ticks(), profile="worker-a")
+    body = _make_client().get(PREFIX + "/limits").json()
+    enf = _enforcement(body)
+    assert enf["state"] == "verified"
+    assert enf["live_instances"][0]["profile"] == "worker-a"
+
+
+def test_enforcement_malformed_marker_is_reported_not_fatal(limits_home):
+    root = limits_home / _MARKER_REL
+    root.mkdir(parents=True)
+    (root / "broken.json").write_text("{not json", encoding="utf-8")
+    response = _make_client().get(PREFIX + "/limits")
+    assert response.status_code == 200
+    enf = _enforcement(response.json())
+    assert enf["state"] == "unverified"
+    assert any("malformed" in err for err in enf["errors"])
+
+
+def test_enforcement_unknown_marker_state_counts_degraded(limits_home):
+    """A live adapter claiming a nonsense state cannot upgrade itself to ok."""
+    _write_marker(limits_home, "weird.json",
+                  pid=os.getpid(), start=_own_ticks(), state="super-healthy")
+    body = _make_client().get(PREFIX + "/limits").json()
+    assert _enforcement(body)["state"] == "degraded"

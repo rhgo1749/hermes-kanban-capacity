@@ -1,0 +1,77 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  python-suite:
+    name: Plugin suite (pinned stock Hermes, auto-discovered)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version-file: .python-version
+      # Stock (unmodified) official Hermes Agent v0.23.5. Bump this pin only
+      # together with a compatibility note in the owning PR.
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          repository: NousResearch/hermes-agent
+          ref: a428f5344f777ccafe389c79d5b09384abef1437 # tag v0.23.5
+          path: hermes-agent
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Install pinned Hermes checkout and dev extras (uv, upstream-owned overrides)
+        run: |
+          set -euo pipefail
+          python -m pip install --upgrade pip uv
+          python - <<'PYEOF'
+          import pathlib, tomllib
+          data = tomllib.loads(pathlib.Path("hermes-agent/pyproject.toml").read_text())
+          overrides = data["tool"]["uv"]["override-dependencies"]
+          pathlib.Path("uv-override.txt").write_text("\n".join(overrides) + "\n")
+          print(f"derived {len(overrides)} overrides from pinned hermes-agent [tool.uv]")
+          PYEOF
+          uv pip install --python "$(command -v python)" --override uv-override.txt -e "./hermes-agent" pytest fastapi httpx pyyaml
+      - name: Syntax
+        run: python -m compileall -q __init__.py commands.py local_usage.py conftest.py dashboard/plugin_api.py tests
+      # The repo-metadata gate runs inside the auto-discovered pytest suite
+      # (tests/test_repo_invariants.py) — one supported command, no
+      # hand-maintained step list that can silently stop running.
+      - name: Auto-discovered pytest suite (stock Hermes on PYTHONPATH)
+        env:
+          PYTHONPATH: hermes-agent
+        run: python -m pytest -q -p no:cacheprovider
+
+  dashboard-ui:
+    name: Capacity dashboard render regression (jsdom)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "26"
+      - name: Install dashboard render dependencies
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/dash-deps"
+          printf '{"name":"dash-deps","private":true}\n' > "$RUNNER_TEMP/dash-deps/package.json"
+          npm install --prefix "$RUNNER_TEMP/dash-deps" jsdom@29.1.1 react@19.2.7 react-dom@19.2.7
+      - name: Dashboard UI regression
+        env:
+          DASH_REQUIRE_ROOT: ${{ runner.temp }}/dash-deps/package.json
+        run: node tests/test_capacity_dashboard_ui.js

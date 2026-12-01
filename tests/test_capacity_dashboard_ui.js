@@ -1,0 +1,699 @@
+// Genuine React/ReactDOM + jsdom regression suite for kanban-capacity.
+const fs = require('fs');
+const path = require('path');
+const assert = require('assert');
+const { createRequire } = require('module');
+
+// DASH_REQUIRE_ROOT pins the Core node-deps root (a Core package.json, e.g.
+// <core>/web/package.json); there is no repository-local fallback.
+const dashRoot = process.env.DASH_REQUIRE_ROOT;
+if (!dashRoot) {
+  console.error('DASH_REQUIRE_ROOT must point at a Core package.json (e.g. <core>/web/package.json)');
+  process.exit(4);
+}
+const requireCore = createRequire(dashRoot);
+const { JSDOM } = requireCore('jsdom');
+const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', {
+  url: 'http://localhost/',
+});
+global.window = dom.window;
+global.document = dom.window.document;
+global.navigator = dom.window.navigator;
+global.IS_REACT_ACT_ENVIRONMENT = true;
+global.window.MouseEvent = dom.window.MouseEvent;
+
+const React = requireCore('react');
+const { act } = React;
+const { createRoot } = requireCore('react-dom/client');
+const BUNDLE_PATH = path.resolve(__dirname, '../dashboard/dist/index.js');
+const CSS_PATH = path.resolve(__dirname, '../dashboard/dist/style.css');
+const bundleCode = fs.readFileSync(BUNDLE_PATH, 'utf8');
+const cssCode = fs.readFileSync(CSS_PATH, 'utf8');
+const API = '/api/plugins/hermes-kanban-capacity/limits';
+const LOCALE_KEY = 'hermes-kanban-capacity.locale';
+
+function makePayload() {
+  return {
+    limits: [
+      { key: 'kanban.max_in_progress', saved: 16, effective: null, restart_required: true, reason: 'boot-loaded' },
+      { key: 'kanban.max_in_progress_per_profile', saved: 8, effective: null, restart_required: true, reason: 'boot-loaded' },
+      { key: 'kanban.max_spawn', saved: 8, effective: null, restart_required: true, reason: 'boot-loaded' },
+      { key: 'kanban.dispatch_interval_seconds', saved: 30, effective: null, restart_required: true, reason: 'boot-loaded' },
+      { key: 'kanban.failure_limit', saved: 3, effective: null, restart_required: true, reason: 'boot-loaded' },
+      { key: 'kanban.dispatch_stale_timeout_seconds', saved: 900, effective: null, restart_required: true, reason: 'boot-loaded' },
+      { key: 'kanban.worker_resources.local-serial-llm.capacity', saved: 5, effective: null, restart_required: null, reason: 'enforcement requires a gateway-side admission adapter; this plugin reports saved values only', backend: 'local' },
+      { key: 'kanban.worker_resources.cloud-parallel-llm.capacity', saved: 12, effective: null, restart_required: null, reason: 'enforcement requires a gateway-side admission adapter; this plugin reports saved values only', backend: 'cloud' },
+    ],
+    usage: {
+      total: { used: 17, capacity: 16, capacity_effective: null, restart_required: true },
+      pools: [
+        { pool: 'local-serial-llm', backend: 'local', used: 5, capacity: 5 },
+        { pool: 'cloud-parallel-llm', backend: 'cloud', used: 4, capacity: 12 },
+      ],
+      per_profile: [
+        { profile: 'tester-1', used: 2, waiting: 3, capacity: 8, capacity_effective: null, restart_required: true },
+      ],
+      backlog: { ready: 2, review: 1, total: 3 },
+      pools_available: true,
+    },
+    layers_independent: true,
+    enforcement: {
+      state: 'verified',
+      live_instances: [{
+        profile: null, gateway_pid: 4242, proc_start_ticks: 999, state: 'ok',
+        adapter_version: '0.1.0', core_version: '0.23.5',
+        installed_at: '2026-11-29T00:00:00Z', marker: 'default.json',
+      }],
+      stale_markers: 0,
+      errors: [],
+    },
+  };
+}
+
+function setupEnvironment(options = {}) {
+  let registeredComponent = null;
+  const apiCalls = [];
+  const handler = options.fetchJSON || (async (url, init) => {
+    if (init && init.method === 'PATCH') return { ok: true };
+    return makePayload();
+  });
+  Object.defineProperty(window.navigator, 'language', {
+    configurable: true,
+    value: options.browserLocale || 'en-US',
+  });
+  window.__HERMES_PLUGINS__ = {
+    register: (name, component) => {
+      assert.strictEqual(name, 'hermes-kanban-capacity');
+      registeredComponent = component;
+    },
+  };
+  window.__HERMES_PLUGIN_SDK__ = {
+    React,
+    hooks: React,
+    useI18n: () => ({ locale: options.hostLocale || 'en' }),
+    fetchJSON: (url, init) => {
+      apiCalls.push({ url, init: init || null });
+      return handler(url, init || {});
+    },
+  };
+  new Function(bundleCode)();
+  assert(registeredComponent, 'Limits page registers with the manifest identity');
+  return { Component: registeredComponent, apiCalls };
+}
+
+function setInputValue(input, value) {
+  const tracker = input._valueTracker;
+  if (tracker) tracker.setValue('');
+  const set = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+  set.call(input, value);
+  input.dispatchEvent(new window.Event('input', { bubbles: true }));
+}
+
+function buttonByLabel(label) {
+  return [...document.querySelectorAll('button')].find(button => button.getAttribute('aria-label') === label);
+}
+
+function buttonByText(label) {
+  return [...document.querySelectorAll('button')].find(button => button.textContent === label);
+}
+
+async function mount(options = {}) {
+  if (!options.preserveStorage) window.localStorage.clear();
+  const { Component, apiCalls } = setupEnvironment(options);
+  const root = createRoot(document.getElementById('root'));
+  await act(async () => root.render(React.createElement(Component)));
+  return { root, apiCalls };
+}
+
+async function unmount(root) {
+  await act(async () => root.unmount());
+  document.getElementById('root').replaceChildren();
+}
+
+function extractTranslations() {
+  const startToken = 'const TRANSLATIONS = ';
+  const endToken = ';\n\n  function normalizeLocale';
+  const start = bundleCode.indexOf(startToken);
+  const end = bundleCode.indexOf(endToken, start);
+  assert(start >= 0 && end > start, 'Plugin-local translation map is present');
+  const expression = bundleCode.slice(start + startToken.length, end);
+  return new Function('return (' + expression + ');')();
+}
+
+async function runTests() {
+  console.log('Running kanban-capacity real React ' + React.version + ' regression suite...');
+
+  // Identity, route, product copy and preserved usage relationships.
+  {
+    const { root, apiCalls } = await mount({ hostLocale: 'en-US' });
+    assert.strictEqual(apiCalls.length, 1);
+    assert.strictEqual(apiCalls[0].url, API);
+    assert(document.body.textContent.includes('kanban-capacity'));
+    assert(document.body.textContent.includes('17 / 16'), 'Global usage remains distinct from pool sums');
+    assert(document.body.textContent.includes('Over capacity'), 'Usage above a shrunken cap stays visible');
+    assert(document.body.textContent.includes('local-serial-llm'));
+    assert(document.body.textContent.includes('[local]'));
+    assert(document.body.textContent.includes('cloud-parallel-llm'));
+    assert(document.body.textContent.includes('tester-1'));
+    assert(document.body.textContent.includes('3 waiting for a worker'), 'Queue backlog is surfaced');
+    assert(document.body.textContent.includes('Waiting'), 'Per-profile waiting column');
+    assert(document.body.textContent.includes('Per-board concurrency cap'), 'max_spawn is a per-board concurrency cap, not a per-tick budget (Core _tick_spawn_budget docstring)');
+    assert(document.body.textContent.includes('NOT a per-tick batch size'), 'spawn hint negates the per-tick misreading');
+    assert(document.body.textContent.includes('across every board on this host'), 'global cap hint says host-level across boards, not profiles');
+    assert(document.body.textContent.includes('bound concurrent workers on host hardware'), 'local pool states the resource it bounds');
+    assert(document.body.textContent.includes('bound API quota and cost'), 'cloud pool states the resource it bounds');
+    assert(document.body.textContent.includes('Local worker pool capacity') && document.body.textContent.includes('Cloud worker pool capacity'),
+      'pool setting titles name the backend each pool guards');
+    assert(document.body.textContent.includes('Effective unavailable'));
+    assert(document.body.textContent.includes('Restart required'));
+    // Redundant-unknown rule: a boot-loaded row whose restart chip already
+    // states "saved is not live" must not also carry an unknown-effective
+    // chip; an unverified pool row (restart_required null) keeps it alone.
+    const globalSettingRow = [...document.querySelectorAll('.hkc-setting-card')]
+      .find(card => card.querySelector('.hkc-key') && card.querySelector('.hkc-key').textContent === 'kanban.max_in_progress');
+    assert(globalSettingRow, 'global cap setting row renders');
+    assert(globalSettingRow.textContent.includes('Restart required'), 'boot-loaded row states the restart requirement');
+    assert(!globalSettingRow.textContent.includes('Effective unavailable'),
+      'boot-loaded row drops the redundant unknown chip behind the restart chip');
+    const poolSettingRow = [...document.querySelectorAll('.hkc-setting-card')]
+      .find(card => card.querySelector('.hkc-key') && card.querySelector('.hkc-key').textContent.includes('worker_resources'));
+    assert(poolSettingRow && poolSettingRow.textContent.includes('Effective unavailable'),
+      'unverified pool row keeps the only uncertainty chip');
+    const profileCapCell = document.querySelector('.hkc-profile-cap');
+    assert(profileCapCell && profileCapCell.textContent.includes('Restart required')
+      && !profileCapCell.textContent.includes('Effective unavailable'),
+      'profile cap cell states restart without a duplicate unknown chip');
+    assert(document.body.textContent.includes('Saved: 5'));
+    assert(document.body.textContent.includes('Enforcement verified — 1 live gateway adapter(s)'), 'pool badge from live markers');
+    assert(!document.body.textContent.includes('Live · next claim'), 'the fabricated live-claim chip is gone');
+    assert.deepStrictEqual(
+      [...document.querySelectorAll('h2')].map(heading => heading.textContent),
+      ['Global running usage', 'Worker pool usage', 'Per-profile running usage', 'Settings'],
+      'Usage groups precede editable settings in the approved hierarchy'
+    );
+
+    // Explicit locale selection re-renders immediately and persists, without an API request.
+    const selector = document.querySelector('#hkc-language');
+    for (const [locale, title] of [
+      ['en', 'kanban-capacity'],
+      ['zh', 'kanban-capacity'],
+      ['ja', 'kanban-capacity'],
+      ['ko', 'kanban-capacity'],
+    ]) {
+      selector.value = locale;
+      await act(async () => selector.dispatchEvent(new window.Event('change', { bubbles: true })));
+      assert.strictEqual(selector.value, locale);
+      assert(document.body.textContent.includes(title));
+      assert.strictEqual(window.localStorage.getItem(LOCALE_KEY), locale);
+      assert.strictEqual(apiCalls.length, 1, 'Changing language does not call the limits API');
+    }
+    assert(!JSON.stringify(apiCalls).includes(LOCALE_KEY), 'Locale never enters API requests');
+    await unmount(root);
+
+    // A stored selection wins on the next visit even if host/browser locales differ.
+    const next = await mount({ hostLocale: 'zh-CN', browserLocale: 'ja-JP', preserveStorage: true });
+    assert.strictEqual(document.querySelector('#hkc-language').value, 'ko');
+    assert(document.body.textContent.includes('kanban-capacity'));
+    await unmount(next.root);
+    console.log('Identity, usage semantics and explicit locale persistence passed.');
+  }
+
+  // Memory-derived default cap is shown when the global cap is unset, and
+  // only then (Issue #9: "Unset" must not read as "unlimited").
+  {
+    const { root } = await mount({
+      hostLocale: 'en-US',
+      fetchJSON: async (url, init) => {
+        if (init && init.method === 'PATCH') return { ok: true };
+        const payload = makePayload();
+        payload.limits[0] = {
+          key: 'kanban.max_in_progress', saved: null, effective: null,
+          restart_required: true, reason: 'boot-loaded', default_when_unset: 6,
+        };
+        payload.usage.total = { used: 4, capacity: null, capacity_effective: null, restart_required: true };
+        return payload;
+      },
+    });
+    assert(document.body.textContent.includes('Saved: Unset'));
+    assert(document.body.textContent.includes('Unset default (derived from host memory): 6'),
+      'The Core memory-derived default for unset is surfaced as the default, not the live value');
+    await unmount(root);
+
+    const configured = await mount({ hostLocale: 'en-US' });
+    assert(!document.body.textContent.includes('Unset default'),
+      'A configured cap never shows the derived-default hint');
+    await unmount(configured.root);
+    console.log('Memory-derived default-for-unset display passed.');
+  }
+
+  // First-use browser fallback, invalid-storage fallback, host precedence and regional subtags.
+  {
+    window.localStorage.clear();
+    let mounted = await mount({ hostLocale: 'fr-FR', browserLocale: 'zh-CN' });
+    assert.strictEqual(document.querySelector('#hkc-language').value, 'zh');
+    assert(document.body.textContent.includes('kanban-capacity'));
+    await unmount(mounted.root);
+
+    mounted = await mount({ hostLocale: 'ja-JP', browserLocale: 'ko-KR' });
+    assert.strictEqual(document.querySelector('#hkc-language').value, 'ja');
+    assert(document.body.textContent.includes('kanban-capacity'));
+    await unmount(mounted.root);
+
+    window.localStorage.setItem(LOCALE_KEY, 'not-a-supported-locale');
+    mounted = await mount({ hostLocale: 'ko-KR', browserLocale: 'en-US', preserveStorage: true });
+    assert.strictEqual(document.querySelector('#hkc-language').value, 'ko');
+    assert(document.body.textContent.includes('kanban-capacity'));
+    await unmount(mounted.root);
+
+    window.localStorage.setItem(LOCALE_KEY, 'ja-JP');
+    mounted = await mount({ hostLocale: 'ko-KR', browserLocale: 'zh-CN', preserveStorage: true });
+    assert.strictEqual(document.querySelector('#hkc-language').value, 'ja');
+    assert(document.body.textContent.includes('kanban-capacity'));
+    await unmount(mounted.root);
+    console.log('First-use, host/browser ordering, invalid stored locale and regional fallback passed.');
+  }
+
+  // Storage failures do not prevent the in-page locale switch.
+  {
+    const originalSetItem = window.Storage.prototype.setItem;
+    const mounted = await mount({ hostLocale: 'en', browserLocale: 'en' });
+    window.Storage.prototype.setItem = function () { throw new Error('storage disabled'); };
+    const selector = document.querySelector('#hkc-language');
+    selector.value = 'zh';
+    await act(async () => selector.dispatchEvent(new window.Event('change', { bubbles: true })));
+    assert.strictEqual(selector.value, 'zh');
+    assert(document.body.textContent.includes('kanban-capacity'));
+    assert(document.body.textContent.includes('仅此页面'));
+    assert.strictEqual(mounted.apiCalls.length, 1);
+    window.Storage.prototype.setItem = originalSetItem;
+    await unmount(mounted.root);
+    console.log('Storage failure fallback passed.');
+  }
+
+  // Translation coverage is exhaustive and key parity is exact across supported locales.
+  {
+    const translations = extractTranslations();
+    assert.deepStrictEqual(Object.keys(translations).sort(), ['en', 'ja', 'ko', 'zh']);
+    const expected = Object.keys(translations.en).sort();
+    for (const locale of ['ko', 'zh', 'ja']) {
+      assert.deepStrictEqual(Object.keys(translations[locale]).sort(), expected, locale + ' translation key parity');
+    }
+    console.log('Four-locale translation key parity passed.');
+  }
+
+  // Empty and unavailable usage are distinct and never rendered as fabricated zeroes.
+  {
+    const emptyPayload = makePayload();
+    emptyPayload.limits[0].saved = null;
+    emptyPayload.usage.total = { used: null, capacity: null };
+    emptyPayload.usage.pools = [];
+    emptyPayload.usage.per_profile = [];
+    const empty = await mount({ fetchJSON: async () => emptyPayload });
+    assert(document.body.textContent.includes('Unavailable'));
+    assert(document.body.textContent.includes('No worker resource pools configured.'));
+    assert(document.body.textContent.includes('No profiles are currently running.'));
+    assert(!document.body.textContent.includes('0 / 0'));
+    assert(document.body.textContent.includes('bound concurrent workers on host hardware'),
+      'pool purpose hint survives unavailable usage via the config-declared backend');
+    assert(document.body.textContent.includes('bound API quota and cost'),
+      'cloud pool hint survives unavailable usage via the config-declared backend');
+    await unmount(empty.root);
+
+    // Boot-applied observation: when the dispatcher lock holder demonstrably
+    // booted the current config, rows publish the effective value and carry
+    // neither a restart claim nor an unknown chip.
+    const bootFreshPayload = makePayload();
+    bootFreshPayload.limits.find(row => row.key === 'kanban.max_in_progress').effective = 16;
+    bootFreshPayload.limits.find(row => row.key === 'kanban.max_in_progress').restart_required = false;
+    bootFreshPayload.usage.total.capacity_effective = 16;
+    bootFreshPayload.usage.total.restart_required = false;
+    bootFreshPayload.usage.per_profile.forEach(row => {
+      row.capacity_effective = row.capacity;
+      row.restart_required = false;
+    });
+    const bootFresh = await mount({ fetchJSON: async () => bootFreshPayload });
+    {
+      const globalRow = [...document.querySelectorAll('.hkc-setting-card')]
+        .find(card => card.querySelector('.hkc-key') && card.querySelector('.hkc-key').textContent === 'kanban.max_in_progress');
+      assert(globalRow.textContent.includes('Effective: 16'), 'boot-applied row publishes the observed effective value');
+      assert(!globalRow.textContent.includes('Restart required'), 'boot-applied row drops the stale restart claim');
+      assert(!globalRow.textContent.includes('Effective unavailable'), 'boot-applied row carries no unknown chip');
+      const freshProfileCap = document.querySelector('.hkc-profile-cap');
+      assert(freshProfileCap && !freshProfileCap.textContent.includes('Restart required')
+        && !freshProfileCap.textContent.includes('Effective unavailable'),
+        'boot-applied profile cap cell carries no status chips');
+    }
+    await unmount(bootFresh.root);
+
+    const unconfiguredPoolPayload = makePayload();
+    unconfiguredPoolPayload.limits.find(row => row.key === 'kanban.worker_resources.local-serial-llm.capacity').saved = null;
+    unconfiguredPoolPayload.limits.find(row => row.key === 'kanban.worker_resources.local-serial-llm.capacity').effective = null;
+    unconfiguredPoolPayload.usage.pools[0].capacity = null;
+    unconfiguredPoolPayload.usage.pools[0].used = 0;
+    unconfiguredPoolPayload.usage.per_profile[0].capacity = null;
+    const unconfiguredPool = await mount({ fetchJSON: async () => unconfiguredPoolPayload });
+    assert(document.body.textContent.includes('0 used; capacity unavailable'));
+    assert(document.body.textContent.includes('Saved: Unset'));
+    assert(document.body.textContent.includes('Effective unavailable'));
+    assert(!document.body.textContent.includes('0 / 0'));
+    await unmount(unconfiguredPool.root);
+
+    const zeroCapacityPayload = makePayload();
+    zeroCapacityPayload.limits.find(row => row.key === 'kanban.worker_resources.local-serial-llm.capacity').saved = 0;
+    zeroCapacityPayload.usage.pools[0].capacity = 0;
+    zeroCapacityPayload.usage.pools[0].used = 0;
+    const zeroCapacity = await mount({ fetchJSON: async () => zeroCapacityPayload });
+    assert(document.body.textContent.includes('0 used; capacity 0'));
+    assert(document.body.textContent.includes('Saved: 0'));
+    assert(document.body.textContent.includes('Enforcement verified'), 'zero-capacity pool still reports marker-observed enforcement');
+    assert(!document.body.textContent.includes('0 / 0'));
+    await unmount(zeroCapacity.root);
+
+    const profileErrorPayload = makePayload();
+    profileErrorPayload.usage.per_profile = [];
+    profileErrorPayload.usage_errors = ['per-profile usage unavailable: RuntimeError: internal-path'];
+    const profileError = await mount({ fetchJSON: async () => profileErrorPayload });
+    assert(document.body.textContent.includes('Profile usage is unavailable.'));
+    assert(!document.body.textContent.includes('internal-path'), 'Backend usage errors are mapped, not shown as primary copy');
+    await unmount(profileError.root);
+
+    const unavailablePayload = makePayload();
+    unavailablePayload.usage.pools = [];
+    unavailablePayload.usage.pools_available = false;
+    const unavailable = await mount({ fetchJSON: async () => unavailablePayload });
+    assert(document.body.textContent.includes('Pool usage is unavailable.'));
+    assert(!document.body.textContent.includes('No worker resource pools configured.'));
+    await unmount(unavailable.root);
+    console.log('Empty, partial and unavailable usage rendering passed.');
+  }
+
+  // Per-setting validation, canonical one-key PATCH, outcome message and API boundary.
+  {
+    let current = makePayload();
+    const { root, apiCalls } = await mount({
+      fetchJSON: async (_url, init) => {
+        if (init && init.method === 'PATCH') {
+          const body = JSON.parse(init.body);
+          assert.deepStrictEqual(Object.keys(body).sort(), ['key', 'value']);
+          assert.strictEqual(body.key, 'kanban.worker_resources.local-serial-llm.capacity');
+          assert.strictEqual(body.value, 6);
+          current.limits.find(row => row.key === body.key).saved = body.value;
+          current.usage.pools[0].capacity = body.value;
+          return { ok: true };
+        }
+        return JSON.parse(JSON.stringify(current));
+      },
+    });
+    const input = document.querySelector('input[aria-label="New value for Local worker pool capacity"]');
+    const save = buttonByLabel('Save Local worker pool capacity');
+    assert(input && save);
+    assert.strictEqual(input.value, '', 'New-value input starts blank');
+    assert(save.disabled, 'Save is disabled before a valid value is entered');
+
+    await act(async () => setInputValue(input, '5'));
+    assert(document.body.textContent.includes('Enter a value different from the saved value.'));
+    assert(save.disabled);
+    await act(async () => setInputValue(input, '0'));
+    assert(document.body.textContent.includes('Enter an integer of 1 or greater.'));
+    assert(save.disabled);
+    assert.strictEqual(apiCalls.length, 1, 'Invalid drafts do not call the API');
+
+    await act(async () => setInputValue(input, '6'));
+    assert(!save.disabled);
+    await act(async () => save.dispatchEvent(new window.MouseEvent('click', { bubbles: true })));
+    assert.strictEqual(apiCalls.length, 3, 'One GET, one PATCH and one post-save GET');
+    assert.strictEqual(apiCalls[1].url, API);
+    assert.strictEqual(apiCalls[1].init.method, 'PATCH');
+    assert(document.body.textContent.includes('Saved to config. Enforcement requires a gateway-side adapter'));
+    assert.strictEqual(window.localStorage.getItem(LOCALE_KEY), null, 'Default locale is not persisted implicitly');
+    assert(!JSON.stringify(apiCalls).includes(LOCALE_KEY), 'Locale is absent from GET/PATCH requests');
+    await unmount(root);
+    console.log('Per-setting validation, one-key PATCH and honest save outcome passed.');
+  }
+
+  // Dispatcher timing keys (Issue #11): labels and hints render, and the
+  // stale timeout's documented 0 ("disable") is accepted while every other
+  // key still floors at 1.
+  {
+    let current = makePayload();
+    const { root, apiCalls } = await mount({
+      fetchJSON: async (_url, init) => {
+        if (init && init.method === 'PATCH') {
+          const body = JSON.parse(init.body);
+          assert.strictEqual(body.key, 'kanban.dispatch_stale_timeout_seconds');
+          assert.strictEqual(body.value, 0);
+          current.limits.find(row => row.key === body.key).saved = 0;
+          return { ok: true };
+        }
+        return JSON.parse(JSON.stringify(current));
+      },
+    });
+    assert(document.body.textContent.includes('Dispatch interval (seconds)'));
+    assert(document.body.textContent.includes('Consecutive failure limit'));
+    assert(document.body.textContent.includes('Stale reclaim timeout (seconds)'));
+    assert(document.body.textContent.includes('0 disables stale detection'));
+
+    const staleInput = document.querySelector('input[aria-label="New value for Stale reclaim timeout (seconds)"]');
+    const staleSave = buttonByLabel('Save Stale reclaim timeout (seconds)');
+    assert(staleInput && staleSave);
+    await act(async () => setInputValue(staleInput, '0'));
+    assert(!staleSave.disabled, '0 is the documented disable value for the stale timeout');
+    await act(async () => staleSave.dispatchEvent(new window.MouseEvent('click', { bubbles: true })));
+    assert(apiCalls.some(call => call.init && call.init.method === 'PATCH'), 'stale=0 reaches the API');
+
+    const spawnInput = document.querySelector('input[aria-label="New value for Per-board concurrency cap"]');
+    const spawnSave = buttonByLabel('Save Per-board concurrency cap');
+    await act(async () => setInputValue(spawnInput, '0'));
+    assert(spawnSave.disabled, 'every other key still floors at 1');
+    await unmount(root);
+    console.log('Dispatcher timing settings and per-key validation floors passed.');
+  }
+
+  // Busy state is row-scoped and boot-loaded saves retain restart-required messaging.
+  {
+    const finishPatch = {};
+    const mounted = await mount({
+      fetchJSON: async (_url, init) => {
+        if (init && init.method === 'PATCH') {
+          const body = JSON.parse(init.body);
+          return new Promise(resolve => { finishPatch[body.key] = resolve; });
+        }
+        return makePayload();
+      },
+    });
+    const input = document.querySelector('input[aria-label="New value for Global concurrency limit"]');
+    const save = buttonByLabel('Save Global concurrency limit');
+    const otherInput = document.querySelector('input[aria-label="New value for Per-profile concurrency limit"]');
+    const otherSave = buttonByLabel('Save Per-profile concurrency limit');
+    await act(async () => setInputValue(input, '20'));
+    await act(async () => save.dispatchEvent(new window.MouseEvent('click', { bubbles: true })));
+    assert.strictEqual(save.textContent, 'Saving…');
+    assert(input.disabled, 'Only the saving row is disabled');
+    assert(!otherInput.disabled, 'Other settings remain editable while one row saves');
+    await act(async () => setInputValue(otherInput, '9'));
+    await act(async () => otherSave.dispatchEvent(new window.MouseEvent('click', { bubbles: true })));
+    assert.strictEqual(otherSave.textContent, 'Saving…');
+    assert(otherInput.disabled);
+    await act(async () => {
+      finishPatch['kanban.max_in_progress']({ ok: true });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    assert(otherInput.disabled, 'Finishing one concurrent save does not unlock another row');
+    assert.strictEqual(otherSave.textContent, 'Saving…');
+    await act(async () => {
+      finishPatch['kanban.max_in_progress_per_profile']({ ok: true });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    assert(document.body.textContent.includes('Saved. A Gateway restart is required for this value to apply.'));
+    assert(!otherInput.disabled, 'Each row unlocks when its own request finishes');
+    await unmount(mounted.root);
+    console.log('Row-scoped busy state and restart-required save outcome passed.');
+  }
+
+  // Backend error text is mapped to localized primary copy and kept only in technical details.
+  {
+    let patchCount = 0;
+    const { root } = await mount({
+      fetchJSON: async (_url, init) => {
+        if (init && init.method === 'PATCH') {
+          patchCount += 1;
+          if (patchCount === 1) throw new Error('400: {"detail":"value must be >= 1"}');
+          if (patchCount === 2) throw new Error('Connection reset by peer');
+          if (patchCount === 3) throw new Error('401: {"detail":"authentication required"}');
+          if (patchCount === 4) throw new Error('403: {"detail":"verified dashboard identity required"}');
+          if (patchCount === 5) throw new Error('503: {"detail":"configuration is externally managed"}');
+          return { ok: true };
+        }
+        return makePayload();
+      },
+    });
+    const input = document.querySelector('input[aria-label="New value for Global concurrency limit"]');
+    const save = buttonByLabel('Save Global concurrency limit');
+    await act(async () => setInputValue(input, '4'));
+    await act(async () => save.dispatchEvent(new window.MouseEvent('click', { bubbles: true })));
+    assert(document.body.textContent.includes('The setting was rejected. Check the value and try again.'),
+      'Every server 400 maps to the rejection copy - the API has no running-cap rejection (Issue #12)');
+    assert(document.querySelector('details pre').textContent.includes('value must be >= 1'));
+    assert.strictEqual(input.value, '4', 'Rejected request retains the draft');
+
+    await act(async () => save.dispatchEvent(new window.MouseEvent('click', { bubbles: true })));
+    assert(document.body.textContent.includes('The network request failed. Check the connection and retry.'));
+    assert(document.querySelector('details pre').textContent.includes('Connection reset by peer'));
+    assert.strictEqual(input.value, '4', 'Network failure retains the draft');
+
+    await act(async () => save.dispatchEvent(new window.MouseEvent('click', { bubbles: true })));
+    assert(document.body.textContent.includes('Authentication is required to save this setting.'));
+    await act(async () => save.dispatchEvent(new window.MouseEvent('click', { bubbles: true })));
+    assert(document.body.textContent.includes('The dashboard identity is not authorized to save this setting.'));
+    await act(async () => save.dispatchEvent(new window.MouseEvent('click', { bubbles: true })));
+    assert(document.body.textContent.includes('Configuration is externally managed, so this setting cannot be saved here.'));
+    await unmount(root);
+    console.log('Localized auth/config/rejection mapping and draft-preserving network errors passed.');
+  }
+
+  // Initial load has a retryable error; refresh failures preserve cached data and warn.
+  {
+    let completeLoad;
+    const pendingLoad = new Promise(resolve => { completeLoad = resolve; });
+    window.localStorage.clear();
+    const loadingEnv = setupEnvironment({ fetchJSON: async () => pendingLoad });
+    const loadingRoot = createRoot(document.getElementById('root'));
+    await act(async () => loadingRoot.render(React.createElement(loadingEnv.Component)));
+    assert(document.body.textContent.includes('Loading limits…'));
+    await act(async () => {
+      completeLoad(makePayload());
+      await pendingLoad;
+      await Promise.resolve();
+    });
+    assert(document.body.textContent.includes('17 / 16'));
+    await unmount(loadingRoot);
+
+    let gets = 0;
+    const mounted = await mount({
+      fetchJSON: async () => {
+        gets += 1;
+        if (gets === 1) throw new Error('503: unavailable');
+        return makePayload();
+      },
+    });
+    assert(document.body.textContent.includes('Limits could not be loaded.'));
+    await act(async () => buttonByText('Retry').dispatchEvent(new window.MouseEvent('click', { bubbles: true })));
+    assert(document.body.textContent.includes('17 / 16'));
+    assert.strictEqual(gets, 2);
+    await unmount(mounted.root);
+
+    let refreshCount = 0;
+    const stale = await mount({
+      fetchJSON: async () => {
+        refreshCount += 1;
+        if (refreshCount > 1) throw new Error('503: temporary failure');
+        return makePayload();
+      },
+    });
+    await act(async () => buttonByLabel('Retry loading limits').dispatchEvent(new window.MouseEvent('click', { bubbles: true })));
+    assert(document.body.textContent.includes('Refresh failed; showing the last loaded values.'));
+    assert(document.body.textContent.includes('17 / 16'), 'Cached values stay visible after refresh failure');
+    await unmount(stale.root);
+    console.log('Initial-load retry and stale-data refresh behavior passed.');
+  }
+
+  // Deterministic responsive and focus contract assertions (browser visual acceptance remains separate).
+  {
+    for (const breakpoint of ['max-width: 479px', 'max-width: 899px', 'min-width: 900px) and (max-width: 1439px', 'min-width: 1440px']) {
+      assert(cssCode.includes(breakpoint), 'Responsive breakpoint is present: ' + breakpoint);
+    }
+    const compactLayoutQuery = cssCode.match(/@media \(max-width: 899px\) \{([\s\S]*?)^\}/m);
+    assert(compactLayoutQuery, 'Compact/tablet layout query is present');
+    for (const viewportWidth of [899, 720]) {
+      assert(viewportWidth >= 480 && viewportWidth <= 899, 'Viewport is in the compact/tablet range');
+      for (const selector of ['.hkc-profile-row', '.hkc-setting-card']) {
+        const selectorRule = compactLayoutQuery[1].match(
+          new RegExp(selector.replace('.', '\\.') + '\\s*\\{([^}]*)\\}')
+        );
+        assert(selectorRule, selector + ' has a compact/tablet layout rule');
+        assert(
+          /grid-template-columns:\s*minmax\(0,\s*1fr\)\s*;/.test(selectorRule[1]),
+          selector + ' resolves to one column at ' + viewportWidth + 'px'
+        );
+      }
+    }
+    assert(cssCode.includes('grid-template-columns: minmax(0, 4fr) minmax(0, 8fr)'));
+    assert(cssCode.includes('grid-template-columns: minmax(0, 5fr) minmax(0, 7fr)'));
+    assert(cssCode.includes('outline: 2px solid currentColor'));
+    assert(cssCode.includes('outline-offset: 2px'));
+    assert(cssCode.includes('min-height: 44px'));
+    assert(!cssCode.includes('opacity: 0.65'), 'Disabled controls retain inherited text contrast');
+    assert(cssCode.includes('.hkc-chip-value {') && cssCode.includes('font-size: 16px;\n  line-height: 24px;\n  font-weight: 600;'));
+    assert(!/#(?:[0-9a-f]{3,8})\b/i.test(cssCode), 'Styles inherit host colors without hard-coded palette colors');
+    // Issue #25: the open option list is UA-painted; inherited host text on the
+    // UA canvas collapsed contrast. The list must stay on the system-color pair.
+    assert(/\.hkc select option\s*\{[^}]*color:\s*CanvasText;[^}]*background-color:\s*Canvas;/.test(cssCode),
+      'Select option list keeps the Canvas/CanvasText contrast pairing');
+    console.log('Responsive profile/settings stacking at 899px and 720px, layout hierarchy, theme inheritance and focus contract passed.');
+  }
+
+  // Profile table single-source invariant (Issue #17 class): header cells,
+  // data cells and grid tracks all derive from the JS column spec. Scope:
+  // the current spec is uniform minmax tracks; this is not a CSS parser.
+  {
+    const mounted = await mount();
+    const head = document.querySelector('.hkc-profile-head');
+    assert(head, 'profile table header row renders');
+    const headCount = head.children.length;
+    const dataRows = [...document.querySelectorAll('.hkc-profile-row')]
+      .filter(row => !row.classList.contains('hkc-profile-head'));
+    assert(dataRows.length > 0, 'profile table data rows render');
+    for (const dataRow of dataRows) {
+      assert.strictEqual(dataRow.children.length, headCount, 'every data row has one cell per column header');
+      const tracks = dataRow.style.getPropertyValue('--hkc-profile-tracks');
+      assert(tracks, 'grid track spec reaches the row from the column spec');
+      assert.strictEqual((tracks.match(/minmax\(/g) || []).length, headCount,
+        'exactly one grid track per column — the column count is never hand-synced in CSS');
+    }
+    assert(/\.hkc-profile-row\s*\{[^}]*grid-template-columns:\s*var\(--hkc-profile-tracks\)/.test(cssCode),
+      'the .hkc-profile-row rule consumes the column-derived custom property instead of a literal template');
+    await unmount(mounted.root);
+    console.log('Profile table column single-source invariant passed.');
+  }
+
+  // Enforcement badge states (Issue #19): observed from markers only.
+  {
+    const unverifiedPayload = makePayload();
+    delete unverifiedPayload.enforcement;
+    const unverified = await mount({ fetchJSON: async () => unverifiedPayload });
+    assert(document.body.textContent.includes('Enforcement unverified — no live gateway adapter observed'),
+      'missing enforcement block renders unverified, never enforced');
+    await unmount(unverified.root);
+
+    const degradedPayload = makePayload();
+    degradedPayload.enforcement = { state: 'degraded', live_instances: [], stale_markers: 0, errors: [] };
+    const degraded = await mount({ fetchJSON: async () => degradedPayload });
+    assert(document.body.textContent.includes('Enforcement degraded'));
+    await unmount(degraded.root);
+
+    const disabledPayload = makePayload();
+    disabledPayload.enforcement = { state: 'disabled', live_instances: [], stale_markers: 0, errors: [] };
+    const disabled = await mount({ fetchJSON: async () => disabledPayload });
+    assert(document.body.textContent.includes('Enforcement disabled'));
+    await unmount(disabled.root);
+
+    const poolsGonePayload = makePayload();
+    poolsGonePayload.enforcement = { state: 'unverified', live_instances: [], stale_markers: 0, errors: [] };
+    poolsGonePayload.usage.pools_available = false;
+    poolsGonePayload.usage.pools = [];
+    const poolsGone = await mount({ fetchJSON: async () => poolsGonePayload });
+    assert(document.body.textContent.includes('Enforcement unverified'),
+      'the badge survives pools-usage failure: enforcement is config-independent');
+    await unmount(poolsGone.root);
+    console.log('Enforcement badge states (verified/unverified/degraded/disabled) passed.');
+  }
+
+  console.log('ALL kanban-capacity UI real React tests PASSED.');
+}
+
+runTests().catch(error => {
+  console.error('Test run failed:', error);
+  process.exit(1);
+});

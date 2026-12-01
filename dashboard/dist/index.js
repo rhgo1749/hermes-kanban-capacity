@@ -1,0 +1,1088 @@
+(function () {
+  "use strict";
+
+  const SDK = window.__HERMES_PLUGIN_SDK__;
+  if (!SDK || !window.__HERMES_PLUGINS__) return;
+
+  const React = SDK.React;
+  const hooks = SDK.hooks;
+  const h = React.createElement;
+  const API = "/api/plugins/hermes-kanban-capacity";
+  const LOCALE_KEY = "hermes-kanban-capacity.locale";
+  const GLOBAL_KEY = "kanban.max_in_progress";
+  const NATIVE_LANGUAGES = [
+    { value: "ko", label: "한국어" },
+    { value: "zh", label: "中文" },
+    { value: "ja", label: "日本語" },
+    { value: "en", label: "English" },
+  ];
+
+  const TRANSLATIONS = {
+    en: {
+      pageTitle: "kanban-capacity",
+      subtitle: "Usage first. Saved limits, restart requirements, and pool enforcement status.",
+      language: "Language",
+      refresh: "Refresh",
+      refreshing: "Refreshing…",
+      savedForNextVisit: "Saved for next visit",
+      pageOnly: "This page only",
+      globalSection: "Global running usage",
+      globalCard: "Running tasks",
+      savedCap: "Saved cap",
+      usageMetric: "{used} used of {capacity}",
+      capacityUnavailableUsage: "{used} used; capacity unavailable",
+      zeroCapacityUsage: "{used} used; capacity 0",
+      poolsSection: "Worker pool usage",
+      poolsCard: "Worker pools",
+      profilesSection: "Per-profile running usage",
+      profilesCard: "Running profiles",
+      settingsSection: "Settings",
+      settingsCard: "Editable settings",
+      saved: "Saved",
+      effective: "Effective",
+      effectiveUnavailable: "Effective unavailable",
+      restartRequired: "Restart required",
+      restartHelper: "A Gateway restart is required for this saved value to apply.",
+      poolCapacity: "Worker pool capacity",
+      settingPoolLocal: "Local worker pool capacity",
+      settingPoolCloud: "Cloud worker pool capacity",
+      profile: "Profile",
+      running: "Running",
+      savedBootCap: "Saved boot cap",
+      used: "Used",
+      capacity: "Capacity",
+      unavailable: "Unavailable",
+      unset: "Unset",
+      overCapacity: "Over capacity",
+      noPools: "No worker resource pools configured.",
+      poolUsageUnavailable: "Pool usage is unavailable.",
+      noProfiles: "No profiles are currently running.",
+      profileUsageUnavailable: "Profile usage is unavailable.",
+      loading: "Loading limits…",
+      loadFailed: "Limits could not be loaded.",
+      retry: "Retry",
+      staleRefresh: "Refresh failed; showing the last loaded values.",
+      settingGlobal: "Global concurrency limit",
+      settingPerProfile: "Per-profile concurrency limit",
+      settingSpawn: "Per-board concurrency cap",
+      settingPool: "Worker pool capacity",
+      globalHint: "Total workers running at once across every board on this host. When unset, Core applies the memory-derived default shown below.",
+      perProfileHint: "How many workers a single profile may run at the same time.",
+      spawnHint: "How many workers one board may run at the same time - workers already running count against this cap. It is NOT a per-tick batch size; the host-wide cap limits all boards together.",
+      poolHintLocal: "[local] when a gateway-side admission adapter is installed, these pools bound concurrent workers on host hardware (RAM/GPU): profiles whose active model runs on this machine claim from them.",
+      poolHintCloud: "[cloud] when a gateway-side admission adapter is installed, these pools bound API quota and cost: profiles on cloud model providers claim from them. A profile moves between pools when its active model config changes.",
+      enforcementVerified: "Enforcement verified — {count} live gateway adapter(s)",
+      enforcementDegraded: "Enforcement degraded — check adapter markers/logs",
+      enforcementDisabled: "Enforcement disabled — adapter configuration error",
+      enforcementUnverified: "Enforcement unverified — no live gateway adapter observed",
+      settingInterval: "Dispatch interval (seconds)",
+      settingFailureLimit: "Consecutive failure limit",
+      settingStaleTimeout: "Stale reclaim timeout (seconds)",
+      intervalHint: "How often the dispatcher wakes to claim ready tasks, in seconds. Minimum 1.",
+      failureLimitHint: "Consecutive non-success attempts after which a task's breaker trips.",
+      staleTimeoutHint: "A running task longer than this without heartbeat is treated as stale and reclaimed. 0 disables stale detection.",
+      newValue: "New value",
+      inputHint: "Enter an integer of 1 or greater.",
+      save: "Save",
+      saving: "Saving…",
+      discard: "Discard",
+      validationInteger: "Enter an integer of 1 or greater.",
+      validationIntegerZero: "Enter an integer of 0 or greater.",
+      validationDifferent: "Enter a value different from the saved value.",
+      savePoolSuccess: "Saved to config. Enforcement requires a gateway-side adapter — see the enforcement status on the pool card.",
+      saveRestartSuccess: "Saved. A Gateway restart is required for this value to apply.",
+      saveErrorAuth: "Authentication is required to save this setting.",
+      saveErrorForbidden: "The dashboard identity is not authorized to save this setting.",
+      saveErrorManaged: "Configuration is externally managed, so this setting cannot be saved here.",
+      saveErrorRejected: "The setting was rejected. Check the value and try again.",
+      saveErrorGeneric: "The setting could not be saved.",
+      loadError: "The limits could not be refreshed.",
+      networkError: "The network request failed. Check the connection and retry.",
+      technicalDetails: "Technical details (server text)",
+      saveFor: "Save {setting}",
+      newValueFor: "New value for {setting}",
+      gaugeLabel: "Usage: {used} of {capacity}",
+      waitingLabel: "Waiting",
+      waitingForWorkers: "{count} waiting for a worker",
+      defaultWhenUnset: "Unset default (derived from host memory): {value}",
+      settingsKey: "Configuration key",
+      currentStatus: "Current saved and effective status",
+      retryLoad: "Retry loading limits",
+    },
+    ko: {
+      pageTitle: "kanban-capacity",
+      subtitle: "사용량을 먼저 확인하세요. 저장된 상한, 재시작 필요 여부, 풀 강제 상태를 구분합니다.",
+      language: "언어",
+      refresh: "새로고침",
+      refreshing: "새로고침 중…",
+      savedForNextVisit: "다음 방문을 위해 저장됨",
+      pageOnly: "이 페이지에서만",
+      globalSection: "전체 실행 사용량",
+      globalCard: "실행 중인 작업",
+      savedCap: "저장된 한도",
+      usageMetric: "{capacity}개 중 {used}개 사용",
+      capacityUnavailableUsage: "사용량 {used}개 · 용량 확인 불가",
+      zeroCapacityUsage: "용량 0개 · {used}개 사용",
+      poolsSection: "작업자 풀 사용량",
+      poolsCard: "작업자 풀",
+      profilesSection: "프로필별 실행 사용량",
+      profilesCard: "실행 중인 프로필",
+      settingsSection: "설정",
+      settingsCard: "수정 가능한 설정",
+      saved: "저장됨",
+      effective: "적용 중",
+      effectiveUnavailable: "적용 값 확인 불가",
+      restartRequired: "재시작 필요",
+      restartHelper: "저장된 값이 적용되려면 Gateway를 재시작해야 합니다.",
+      poolCapacity: "작업자 풀 용량",
+      settingPoolLocal: "로컬 작업자 풀 용량",
+      settingPoolCloud: "클라우드 작업자 풀 용량",
+      profile: "프로필",
+      running: "실행 중",
+      savedBootCap: "저장된 시작 시 한도",
+      used: "사용량",
+      capacity: "용량",
+      unavailable: "사용 불가",
+      unset: "설정되지 않음",
+      overCapacity: "용량 초과",
+      noPools: "설정된 작업자 리소스 풀이 없습니다.",
+      poolUsageUnavailable: "풀 사용량을 확인할 수 없습니다.",
+      noProfiles: "현재 실행 중인 프로필이 없습니다.",
+      profileUsageUnavailable: "프로필 사용량을 확인할 수 없습니다.",
+      loading: "제한을 불러오는 중…",
+      loadFailed: "제한 정보를 불러오지 못했습니다.",
+      retry: "다시 시도",
+      staleRefresh: "새로고침에 실패했습니다. 마지막으로 불러온 값을 표시합니다.",
+      settingGlobal: "전체 동시 실행 한도",
+      settingPerProfile: "프로필별 동시 실행 한도",
+      settingSpawn: "보드별 동시 실행 상한",
+      settingPool: "작업자 풀 용량",
+      globalHint: "이 호스트의 모든 보드를 합친 동시 실행 워커 총량. 미설정 시 아래에 표시되는 메모리 파생 기본값이 적용됩니다.",
+      perProfileHint: "한 프로필이 동시에 실행할 수 있는 워커 수.",
+      spawnHint: "한 보드가 동시에 실행할 수 있는 워커 수의 상한 — 이미 실행 중인 워커가 이 한도를 채웁니다. 틱당 배치 크기가 아닙니다. 전체 동시 실행 한도는 모든 보드를 합쳐 제한합니다.",
+      poolHintLocal: "[local] 게이트웨이 측 어드미션 어댑터가 설치된 경우, 이 풀은 호스트 하드웨어(RAM/GPU)의 동시 작업자를 제한합니다. 활성 모델이 이 컴퓨터에서 실행되는 프로필이 이 풀에서 가져갑니다.",
+      poolHintCloud: "[cloud] 게이트웨이 측 어드미션 어댑터가 설치된 경우, 이 풀은 API 쿼터와 비용을 제한합니다. 클라우드 모델 제공사를 쓰는 프로필이 이 풀에서 가져갑니다. 프로필은 활성 모델 구성이 바뀌면 풀을 옮깁니다.",
+      enforcementVerified: "강제 확인됨 — 실행 중인 게이트웨이 어댑터 {count}개",
+      enforcementDegraded: "강제 저하됨 — 어댑터 마커/로그를 확인하세요",
+      enforcementDisabled: "강제 비활성 — 어댑터 설정 오류",
+      enforcementUnverified: "강제 미검증 — 실행 중인 게이트웨이 어댑터 없음",
+      settingInterval: "디스패처 주기(초)",
+      settingFailureLimit: "연속 실패 한도",
+      settingStaleTimeout: "중단 회수 시간(초)",
+      intervalHint: "디스패처가 ready 작업을 가져오기 위해 깨어나는 주기(초). 최소 1.",
+      failureLimitHint: "연속 비정상 종료 횟수가 이 값에 도달하면 작업의 차단기가 작동합니다.",
+      staleTimeoutHint: "이 시간보다 길게 하트비트가 없는 실행 중 작업은 중단된 것으로 간주되어 회수됩니다. 0이면 중단 감지 비활성화.",
+      newValue: "새 값",
+      inputHint: "1 이상의 정수를 입력하세요.",
+      save: "저장",
+      saving: "저장 중…",
+      discard: "취소",
+      validationInteger: "1 이상의 정수를 입력하세요.",
+      validationIntegerZero: "0 이상의 정수를 입력하세요.",
+      validationDifferent: "저장된 값과 다른 값을 입력하세요.",
+      savePoolSuccess: "설정에 저장했습니다. 강제는 게이트웨이 측 어댑터가 필요합니다 — 풀 카드의 강제 상태를 확인하세요.",
+      saveRestartSuccess: "저장했습니다. 이 값을 적용하려면 Gateway를 재시작해야 합니다.",
+      saveErrorAuth: "이 설정을 저장하려면 인증이 필요합니다.",
+      saveErrorForbidden: "대시보드 신원에 이 설정을 저장할 권한이 없습니다.",
+      saveErrorManaged: "설정이 외부에서 관리되므로 여기서 저장할 수 없습니다.",
+      saveErrorRejected: "설정이 거부되었습니다. 값을 확인하고 다시 시도하세요.",
+      saveErrorGeneric: "설정을 저장하지 못했습니다.",
+      loadError: "제한 정보를 새로 불러오지 못했습니다.",
+      networkError: "네트워크 요청에 실패했습니다. 연결을 확인하고 다시 시도하세요.",
+      technicalDetails: "기술 세부 정보(서버 텍스트)",
+      saveFor: "{setting} 저장",
+      newValueFor: "{setting} 새 값",
+      gaugeLabel: "사용량: {capacity} 중 {used}",
+      waitingLabel: "대기",
+      waitingForWorkers: "워커 대기 {count}건",
+      defaultWhenUnset: "미설정 시 기본값(호스트 메모리 파생): {value}",
+      settingsKey: "설정 키",
+      currentStatus: "현재 저장 및 적용 상태",
+      retryLoad: "제한 정보 다시 불러오기",
+    },
+    zh: {
+      pageTitle: "kanban-capacity",
+      subtitle: "优先查看用量。查看已保存上限、重启要求与池强制状态。",
+      language: "语言",
+      refresh: "刷新",
+      refreshing: "正在刷新…",
+      savedForNextVisit: "已保存，供下次访问使用",
+      pageOnly: "仅此页面",
+      globalSection: "全局运行用量",
+      globalCard: "运行中的任务",
+      savedCap: "已保存上限",
+      usageMetric: "已使用 {used} / {capacity}",
+      capacityUnavailableUsage: "已用 {used}；容量不可用",
+      zeroCapacityUsage: "容量为 0；已用 {used}",
+      poolsSection: "工作器池用量",
+      poolsCard: "工作器池",
+      profilesSection: "按配置档查看运行用量",
+      profilesCard: "正在运行的配置档",
+      settingsSection: "设置",
+      settingsCard: "可编辑设置",
+      saved: "已保存",
+      effective: "当前生效",
+      effectiveUnavailable: "生效值不可用",
+      restartRequired: "需要重启",
+      restartHelper: "需要重启 Gateway，已保存的值才会生效。",
+      poolCapacity: "工作器池容量",
+      settingPoolLocal: "本地工作器池容量",
+      settingPoolCloud: "云端工作器池容量",
+      profile: "配置档",
+      running: "运行中",
+      savedBootCap: "已保存的启动上限",
+      used: "已用",
+      capacity: "容量",
+      unavailable: "不可用",
+      unset: "未设置",
+      overCapacity: "超过容量",
+      noPools: "未配置工作器资源池。",
+      poolUsageUnavailable: "工作器池用量不可用。",
+      noProfiles: "当前没有正在运行的配置档。",
+      profileUsageUnavailable: "配置档用量不可用。",
+      loading: "正在加载限制…",
+      loadFailed: "无法加载限制信息。",
+      retry: "重试",
+      staleRefresh: "刷新失败；正在显示上次加载的值。",
+      settingGlobal: "全局并发上限",
+      settingPerProfile: "每个配置档的并发上限",
+      settingSpawn: "每看板并发上限",
+      settingPool: "工作器池容量",
+      globalHint: "该主机上所有看板的并发运行工作器总量。未设置时，Core 应用下方显示的内存推导默认值。",
+      perProfileHint: "单个配置档可同时运行的工作器数。",
+      spawnHint: "单个看板可同时运行的工作器数上限——已在运行的工作器计入该上限。它不是每轮询的批大小；全局上限对所有看板合并限制。",
+      poolHintLocal: "[local] 安装网关侧准入适配器后，这些池限制主机硬件（内存/GPU）上的并发工作器：活动模型在本机运行的配置档从中领取。",
+      poolHintCloud: "[cloud] 安装网关侧准入适配器后，这些池限制 API 配额与成本：使用云端模型提供商的配置档从中领取。活动模型配置变更后，配置档会切换池。",
+      enforcementVerified: "强制执行已验证 — {count} 个活动网关适配器",
+      enforcementDegraded: "强制执行已降级 — 检查适配器标记/日志",
+      enforcementDisabled: "强制执行已禁用 — 适配器配置错误",
+      enforcementUnverified: "强制执行未验证 — 未观察到活动网关适配器",
+      settingInterval: "调度间隔（秒）",
+      settingFailureLimit: "连续失败上限",
+      settingStaleTimeout: "失联回收超时（秒）",
+      intervalHint: "调度器唤醒以领取 ready 任务的间隔（秒）。最小为 1。",
+      failureLimitHint: "连续非成功尝试达到该次数后，任务的熔断器将跳闸。",
+      staleTimeoutHint: "运行超过该时长且无心跳的任务将被视为失联并回收。0 表示禁用失联检测。",
+      newValue: "新值",
+      inputHint: "请输入大于或等于 1 的整数。",
+      save: "保存",
+      saving: "正在保存…",
+      discard: "放弃更改",
+      validationInteger: "请输入大于或等于 1 的整数。",
+      validationIntegerZero: "请输入大于或等于 0 的整数。",
+      validationDifferent: "请输入与已保存值不同的值。",
+      savePoolSuccess: "已保存到配置。强制执行需要网关侧适配器——请查看池卡片上的强制状态。",
+      saveRestartSuccess: "已保存。需要重启 Gateway 才能应用此值。",
+      saveErrorAuth: "保存此设置需要身份验证。",
+      saveErrorForbidden: "当前仪表板身份无权保存此设置。",
+      saveErrorManaged: "配置由外部管理，无法在此保存此设置。",
+      saveErrorRejected: "设置被拒绝。请检查数值后重试。",
+      saveErrorGeneric: "无法保存此设置。",
+      loadError: "无法刷新限制信息。",
+      networkError: "网络请求失败。请检查连接后重试。",
+      technicalDetails: "技术详情（服务器文本）",
+      saveFor: "保存{setting}",
+      newValueFor: "{setting}的新值",
+      gaugeLabel: "用量：{used} / {capacity}",
+      waitingLabel: "等待中",
+      waitingForWorkers: "{count} 项等待工作器",
+      defaultWhenUnset: "未设置时默认值（由主机内存推导）：{value}",
+      settingsKey: "配置键",
+      currentStatus: "当前已保存和生效状态",
+      retryLoad: "重新加载限制信息",
+    },
+    ja: {
+      pageTitle: "kanban-capacity",
+      subtitle: "使用量を優先して表示します。保存された上限、再起動要否、プールの強制状態を区別します。",
+      language: "言語",
+      refresh: "更新",
+      refreshing: "更新中…",
+      savedForNextVisit: "次回のために保存しました",
+      pageOnly: "このページのみ",
+      globalSection: "全体の実行使用量",
+      globalCard: "実行中のタスク",
+      savedCap: "保存済み上限",
+      usageMetric: "{capacity} 件中 {used} 件を使用",
+      capacityUnavailableUsage: "使用数 {used} · 容量を利用できません",
+      zeroCapacityUsage: "容量 0 · 使用数 {used}",
+      poolsSection: "ワーカープールの使用量",
+      poolsCard: "ワーカープール",
+      profilesSection: "プロファイル別の実行使用量",
+      profilesCard: "実行中のプロファイル",
+      settingsSection: "設定",
+      settingsCard: "編集可能な設定",
+      saved: "保存済み",
+      effective: "有効値",
+      effectiveUnavailable: "有効値を確認できません",
+      restartRequired: "再起動が必要",
+      restartHelper: "保存した値を適用するには Gateway の再起動が必要です。",
+      poolCapacity: "ワーカープール容量",
+      settingPoolLocal: "ローカルワーカープール容量",
+      settingPoolCloud: "クラウドワーカープール容量",
+      profile: "プロファイル",
+      running: "実行中",
+      savedBootCap: "保存済み起動時上限",
+      used: "使用数",
+      capacity: "容量",
+      unavailable: "利用不可",
+      unset: "未設定",
+      overCapacity: "容量超過",
+      noPools: "ワーカーリソースプールが設定されていません。",
+      poolUsageUnavailable: "プール使用量を利用できません。",
+      noProfiles: "現在実行中のプロファイルはありません。",
+      profileUsageUnavailable: "プロファイル使用量を利用できません。",
+      loading: "制限を読み込み中…",
+      loadFailed: "制限を読み込めませんでした。",
+      retry: "再試行",
+      staleRefresh: "更新に失敗しました。最後に読み込んだ値を表示しています。",
+      settingGlobal: "全体の同時実行上限",
+      settingPerProfile: "プロファイルごとの同時実行上限",
+      settingSpawn: "ボード別同時実行上限",
+      settingPool: "ワーカープール容量",
+      globalHint: "このホスト上の全ボード合計の同時実行ワーカー数。未設定時は下記に表示されるメモリ算出の既定値が適用されます。",
+      perProfileHint: "1つのプロファイルが同時に実行できるワーカー数。",
+      spawnHint: "1つのボードが同時に実行できるワーカー数の上限 — 実行中のワーカーもこの上限を消費します。ティックあたりのバッチサイズではありません。全体上限は全ボード合算で制限します。",
+      poolHintLocal: "[local] ゲートウェイ側アドミッションアダプターが導入されている場合、これらのプールはホストのハードウェア（RAM/GPU）の同時ワーカーを制限します：アクティブなモデルがこのマシンで動くプロファイルがここから確保します。",
+      poolHintCloud: "[cloud] ゲートウェイ側アドミッションアダプターが導入されている場合、これらのプールはAPIクォータとコストを制限します：クラウドモデルプロバイダーのプロファイルがここから確保します。アクティブなモデル設定が変わるとプール間を移動します。",
+      enforcementVerified: "強制実行を確認済み — 稼働中のゲートウェイアダプター {count} 個",
+      enforcementDegraded: "強制実行が低下 — アダプターマーカー/ログを確認してください",
+      enforcementDisabled: "強制実行は無効 — アダプター設定エラー",
+      enforcementUnverified: "強制実行は未検証 — 稼働中のゲートウェイアダプターがありません",
+      settingInterval: "ディスパッチ間隔（秒）",
+      settingFailureLimit: "連続失敗上限",
+      settingStaleTimeout: "停止回収タイムアウト（秒）",
+      intervalHint: "ディスパッチャーが ready タスクを取得するために起動する間隔（秒）。最小 1。",
+      failureLimitHint: "連続して失敗がこの値に達するとタスクのブレーカーが作動します。",
+      staleTimeoutHint: "この時間より長くハートビートがない実行中タスクは停止とみなされ回収されます。0 で停止検出を無効化。",
+      newValue: "新しい値",
+      inputHint: "1 以上の整数を入力してください。",
+      save: "保存",
+      saving: "保存中…",
+      discard: "破棄",
+      validationInteger: "1 以上の整数を入力してください。",
+      validationIntegerZero: "0 以上の整数を入力してください。",
+      validationDifferent: "保存済みの値とは異なる値を入力してください。",
+      savePoolSuccess: "設定に保存しました。強制実行にはゲートウェイ側アダプターが必要です。プールカードの強制状態を確認してください。",
+      saveRestartSuccess: "保存しました。この値を適用するには Gateway の再起動が必要です。",
+      saveErrorAuth: "この設定を保存するには認証が必要です。",
+      saveErrorForbidden: "ダッシュボードの identity にはこの設定を保存する権限がありません。",
+      saveErrorManaged: "設定は外部管理されているため、ここでは保存できません。",
+      saveErrorRejected: "設定が拒否されました。値を確認して再試行してください。",
+      saveErrorGeneric: "設定を保存できませんでした。",
+      loadError: "制限を更新できませんでした。",
+      networkError: "ネットワークリクエストに失敗しました。接続を確認して再試行してください。",
+      technicalDetails: "技術的な詳細（サーバーテキスト）",
+      saveFor: "{setting}を保存",
+      newValueFor: "{setting}の新しい値",
+      gaugeLabel: "使用量: {capacity} 中 {used}",
+      waitingLabel: "待機中",
+      waitingForWorkers: "{count} 件がワーカー待ち",
+      defaultWhenUnset: "未設定時の既定値（ホストメモリから算出）: {value}",
+      settingsKey: "設定キー",
+      currentStatus: "現在の保存値と有効状態",
+      retryLoad: "制限を再読み込み",
+    },
+  };
+
+  function normalizeLocale(value) {
+    if (typeof value !== "string") return null;
+    const language = value.trim().split(/[-_]/)[0].toLowerCase();
+    return Object.prototype.hasOwnProperty.call(TRANSLATIONS, language) ? language : null;
+  }
+
+  function resolveLocale(stored, host, browser) {
+    return normalizeLocale(stored) || normalizeLocale(host) || normalizeLocale(browser) || "en";
+  }
+
+  function readStoredLocale() {
+    try {
+      return window.localStorage.getItem(LOCALE_KEY);
+    } catch (_error) {
+      return null;
+    }
+  }
+
+  function text(locale, key, values) {
+    const language = TRANSLATIONS[locale] || TRANSLATIONS.en;
+    const template = language[key] || TRANSLATIONS.en[key] || key;
+    return template.replace(/\{([^}]+)\}/g, function (_match, name) {
+      return values && values[name] !== undefined ? String(values[name]) : "";
+    });
+  }
+
+  function numeric(value) {
+    if (value === null || value === undefined || value === "") return null;
+    const result = Number(value);
+    return Number.isFinite(result) ? result : null;
+  }
+
+  function settingLabel(key) {
+    if (key === "kanban.max_in_progress") return "settingGlobal";
+    if (key === "kanban.max_in_progress_per_profile") return "settingPerProfile";
+    if (key === "kanban.max_spawn") return "settingSpawn";
+    if (key === "kanban.dispatch_interval_seconds") return "settingInterval";
+    if (key === "kanban.failure_limit") return "settingFailureLimit";
+    if (key === "kanban.dispatch_stale_timeout_seconds") return "settingStaleTimeout";
+    return "settingPool";
+  }
+
+  // Mirror of the plugin API's KEY_MINIMUMS: stale timeout's 0 is a real
+  // value ("disable stale detection"); every other key floors at 1.
+  function keyMinimum(key) {
+    return key === "kanban.dispatch_stale_timeout_seconds" ? 0 : 1;
+  }
+
+  function validationKey(raw, saved, minimum) {
+    const floor = minimum === undefined ? 1 : minimum;
+    if (raw === undefined || raw === "") return null;
+    if (!/^\d+$/.test(String(raw)) || !Number.isSafeInteger(Number(raw)) || Number(raw) < floor) {
+      return floor === 0 ? "validationIntegerZero" : "validationInteger";
+    }
+    if (saved !== null && saved !== undefined && Number(raw) === Number(saved)) {
+      return "validationDifferent";
+    }
+    return null;
+  }
+
+  function describeError(error, action) {
+    const details = String((error && error.message) || error || "");
+    const statusMatch = details.match(/(?:^|\D)(\d{3})(?=\D|$)/);
+    const status = statusMatch ? Number(statusMatch[1]) : null;
+    let key;
+    if (action === "load") {
+      key = "loadFailed";
+    } else if (status === 401) {
+      key = "saveErrorAuth";
+    } else if (status === 403) {
+      key = "saveErrorForbidden";
+    } else if (status === 503 && /externally managed/i.test(details)) {
+      key = "saveErrorManaged";
+    } else if (status === 400) {
+      key = "saveErrorRejected";
+    } else if (status !== null) {
+      key = "saveErrorGeneric";
+    } else {
+      key = "networkError";
+    }
+    return { key: key, details: details };
+  }
+
+  function StatusChip(props) {
+    if (props.label !== undefined) {
+      return h("span", { className: "hkc-chip" },
+        h("span", { className: "hkc-chip-label" }, props.label),
+        h("span", { className: "hkc-chip-value" }, props.value));
+    }
+    return h("span", { className: "hkc-chip" }, props.children);
+  }
+
+  function TechnicalDetails(props) {
+    if (!props.error || !props.error.details) return null;
+    return h("details", { className: "hkc-technical" },
+      h("summary", null, props.label),
+      h("pre", null, props.error.details));
+  }
+
+  function UsageMetric(props) {
+    const used = numeric(props.used);
+    const capacity = numeric(props.capacity);
+    if (used === null || capacity === null) {
+      return h("div", { className: "hkc-metric" },
+        h("strong", { className: "hkc-metric-value" }, used === null ? props.unavailable : String(used)),
+        h("span", { className: "hkc-helper" }, used === null ? props.label : props.capacityUnavailableLabel(used)));
+    }
+    const over = used > capacity;
+    const percent = capacity > 0 ? Math.max(0, Math.min(100, Math.round((used / capacity) * 100))) : (used > 0 ? 100 : 0);
+    const metric = capacity === 0 ? String(used) : String(used) + " / " + String(capacity);
+    return h("div", { className: "hkc-metric" },
+      h("strong", { className: "hkc-metric-value" }, metric),
+      h("div", { className: "hkc-gauge", role: "img", "aria-label": props.ariaLabel(used, capacity) },
+        h("div", { className: "hkc-gauge-track" },
+          h("div", { className: "hkc-gauge-fill", style: { width: percent + "%" } }))),
+      h("span", { className: "hkc-helper" }, capacity === 0 ? props.zeroCapacityLabel(used) : props.label),
+      over ? h(StatusChip, null, props.overLabel) : null);
+  }
+
+  function EffectiveStatus(props) {
+    const limit = props.limit || {};
+    const saved = numeric(limit.saved);
+    const effective = numeric(limit.effective);
+    const savedValue = saved !== null
+      ? String(saved)
+      : (props.limit && limit.saved === null ? props.unset : props.unavailable);
+    return h("div", { className: "hkc-status-list", "aria-label": props.ariaLabel },
+      h(StatusChip, {
+        label: props.savedLabel + ": ",
+        value: savedValue,
+      }),
+      effective === null
+        ? (limit.restart_required === true
+            // The restart chip right below already states that the saved
+            // value is not live; a second "unknown" chip is noise. Where no
+            // restart marker is present (unverified pool rows), the unknown
+            // chip stays — it is the only uncertainty signal.
+            ? null
+            : h(StatusChip, null, props.limit ? props.effectiveUnavailable : props.unavailable))
+        : h(StatusChip, { label: props.effectiveLabel + ": ", value: String(effective) }),
+      limit.restart_required === true
+        ? h(StatusChip, null, props.restartLabel)
+        : null);
+  }
+
+  function GlobalSummary(props) {
+    const total = props.usage && props.usage.total;
+    const backlog = props.usage && props.usage.backlog;
+    const waiting = backlog ? numeric(backlog.total) : null;
+    const limit = props.limits.find(function (entry) { return entry.key === GLOBAL_KEY; });
+    const savedCap = limit ? limit.saved : undefined;
+    const derivedDefault = limit && limit.saved === null ? numeric(limit.default_when_unset) : null;
+    return h("article", { className: "hkc-card hkc-global-card" },
+      h("h3", { className: "hkc-card-title" }, props.title),
+      h(UsageMetric, {
+        used: total && total.used,
+        capacity: savedCap,
+        unavailable: props.unavailable,
+        capacityUnavailableLabel: props.capacityUnavailableLabel,
+        zeroCapacityLabel: props.zeroCapacityLabel,
+        label: props.savedCapLabel,
+        overLabel: props.overLabel,
+        ariaLabel: props.gaugeLabel,
+      }),
+      waiting !== null
+        ? h("p", { className: "hkc-helper hkc-waiting" }, props.waitingForWorkers(waiting))
+        : null,
+      h(EffectiveStatus, {
+        limit: limit,
+        ariaLabel: props.statusLabel,
+        savedLabel: props.savedLabel,
+        effectiveLabel: props.effectiveLabel,
+        effectiveUnavailable: props.effectiveUnavailable,
+        restartLabel: props.restartLabel,
+        unavailable: props.unavailable,
+        unset: props.unset,
+      }),
+      derivedDefault !== null
+        ? h("p", { className: "hkc-helper" }, props.defaultWhenUnset(derivedDefault))
+        : null,
+      limit && limit.restart_required
+        ? h("p", { className: "hkc-helper" }, props.restartHelper)
+        : null);
+  }
+
+  function enforcementChip(props) {
+    const enf = props.enforcement || {};
+    const state = enf.state;
+    if (state === "verified") {
+      const count = Array.isArray(enf.live_instances) ? enf.live_instances.length : 0;
+      return h(StatusChip, null, props.enforcementVerified(count));
+    }
+    if (state === "degraded") return h(StatusChip, null, props.enforcementDegraded);
+    if (state === "disabled") return h(StatusChip, null, props.enforcementDisabled);
+    return h(StatusChip, null, props.enforcementUnverified);
+  }
+
+  function PoolSummary(props) {
+    const usage = props.usage || {};
+    const pools = Array.isArray(usage.pools) ? usage.pools : [];
+    if (usage.pools_available === false) {
+      return h("article", { className: "hkc-card" },
+        h("h3", { className: "hkc-card-title" }, props.title),
+        h("div", { className: "hkc-status-list" }, enforcementChip(props)),
+        h("p", { className: "hkc-empty" }, props.unavailable));
+    }
+    if (pools.length === 0) {
+      return h("article", { className: "hkc-card" },
+        h("h3", { className: "hkc-card-title" }, props.title),
+        h("p", { className: "hkc-empty" }, props.empty));
+    }
+    return h("article", { className: "hkc-card" },
+      h("h3", { className: "hkc-card-title" }, props.title),
+      h("div", { className: "hkc-status-list" }, enforcementChip(props)),
+      h("div", { className: "hkc-pool-list" }, pools.map(function (pool) {
+        const limitKey = "kanban.worker_resources." + pool.pool + ".capacity";
+        const limit = props.limits.find(function (entry) { return entry.key === limitKey; });
+        return h("div", { className: "hkc-pool-row", key: String(pool.pool) },
+          h("div", { className: "hkc-pool-heading" },
+            h("strong", { className: "hkc-value-title" }, String(pool.pool || props.unavailable)),
+            h("span", { className: "hkc-identifier" }, "[" + String(pool.backend || props.unavailable) + "]")),
+          h(UsageMetric, {
+            used: pool.used,
+            capacity: limit && limit.saved === null ? null : pool.capacity,
+            unavailable: props.unavailable,
+            label: props.usageLabel,
+            capacityUnavailableLabel: props.capacityUnavailableLabel,
+            zeroCapacityLabel: props.zeroCapacityLabel,
+            overLabel: props.overLabel,
+            ariaLabel: props.gaugeLabel,
+          }),
+          h("div", { className: "hkc-status-list" },
+            h(StatusChip, {
+              label: props.savedLabel + ": ",
+              value: limit && limit.saved === null
+                ? props.unset
+                : (limit && numeric(limit.saved) !== null ? String(limit.saved) : props.unavailable),
+            }),
+            null),
+          purposeText(props, pool.backend));
+      })));
+  }
+
+  function purposeText(props, backend) {
+    const text = props.poolPurpose ? props.poolPurpose(backend) : null;
+    return text ? h("p", { className: "hkc-helper hkc-pool-purpose" }, text) : null;
+  }
+
+  // One spec drives the header, every data cell, and the grid track list
+  // (via --hkc-profile-tracks). Adding a column here is the only edit a
+  // new column needs — the CSS row rule consumes the custom property, so
+  // a hand-synced column count in style.css cannot drift (Issue #17:
+  // a 4th cell shipped while the CSS grid stayed at 3 tracks).
+  const PROFILE_COLUMNS = [
+    {
+      id: "profile",
+      labelKey: "profileLabel",
+      track: "minmax(0, 2fr)",
+      cellClassName: "hkc-profile-id",
+      cell: function (row) {
+        return h("span", null, String(row.profile));
+      },
+    },
+    {
+      id: "running",
+      labelKey: "runningLabel",
+      track: "minmax(64px, 1fr)",
+      cell: function (row, props) {
+        return h("span", { className: "hkc-numeric" }, numeric(row.used) === null ? props.unavailable : String(row.used));
+      },
+    },
+    {
+      id: "waiting",
+      labelKey: "waitingLabel",
+      track: "minmax(64px, 1fr)",
+      cell: function (row, props) {
+        return h("span", { className: "hkc-numeric" }, numeric(row.waiting) === null ? props.unavailable : String(row.waiting));
+      },
+    },
+    {
+      id: "cap",
+      labelKey: "capLabel",
+      track: "minmax(0, 1.25fr)",
+      cellClassName: "hkc-profile-cap",
+      cell: function (row, props) {
+        return h(React.Fragment, null,
+          h("span", { className: "hkc-numeric" }, numeric(row.capacity) === null
+            ? (row.capacity === null ? props.unset : props.unavailable)
+            : String(row.capacity)),
+          h("span", { className: "hkc-status-list" },
+            row.restart_required === true
+              ? h(StatusChip, null, props.restartLabel)
+              : (row.capacity_effective !== null && row.capacity_effective !== undefined
+                  ? null
+                  : h(StatusChip, null, props.effectiveUnavailable))));
+      },
+    },
+  ];
+  const PROFILE_TRACKS_STYLE = {
+    "--hkc-profile-tracks": PROFILE_COLUMNS.map(function (column) {
+      return column.track;
+    }).join(" "),
+  };
+
+  function ProfileSummary(props) {
+    const rows = Array.isArray(props.usage && props.usage.per_profile) ? props.usage.per_profile : [];
+    const usageUnavailable = Array.isArray(props.usageErrors) && props.usageErrors.some(function (error) {
+      return typeof error === "string" && error.indexOf("per-profile usage unavailable:") === 0;
+    });
+    return h("article", { className: "hkc-card" },
+      h("h3", { className: "hkc-card-title" }, props.title),
+      rows.length === 0
+        ? h("p", { className: "hkc-empty" }, usageUnavailable ? props.usageUnavailable : props.empty)
+        : h("div", { className: "hkc-profile-table", role: "table" },
+            h("div", { className: "hkc-profile-row hkc-profile-head", role: "row", style: PROFILE_TRACKS_STYLE },
+              PROFILE_COLUMNS.map(function (column) {
+                return h("span", { role: "columnheader", key: column.id }, props[column.labelKey]);
+              })),
+            rows.map(function (row) {
+              return h("div", { className: "hkc-profile-row", role: "row", key: String(row.profile), style: PROFILE_TRACKS_STYLE },
+                PROFILE_COLUMNS.map(function (column) {
+                  return h("span", {
+                    role: "cell",
+                    key: column.id,
+                    className: "hkc-profile-cell" + (column.cellClassName ? " " + column.cellClassName : ""),
+                  },
+                    h("span", { className: "hkc-cell-label" }, props[column.labelKey]),
+                    column.cell(row, props));
+                }));
+            })));
+  }
+
+  function SettingEditor(props) {
+    const limit = props.limit;
+    const label = props.title;
+    const draft = props.draft === undefined ? "" : String(props.draft);
+    const validation = validationKey(draft, limit.saved, keyMinimum(limit.key));
+    const rowError = props.rowError;
+    const rowNote = props.rowNote;
+    return h("article", { className: "hkc-setting-card" },
+      h("div", { className: "hkc-setting-summary" },
+        h("h4", { className: "hkc-setting-title" }, label),
+        h("span", { className: "hkc-helper" }, props.keyLabel),
+        h("code", { className: "hkc-key" }, limit.key),
+        h(EffectiveStatus, {
+          limit: limit,
+          ariaLabel: props.statusLabel,
+          savedLabel: props.savedLabel,
+          effectiveLabel: props.effectiveLabel,
+          effectiveUnavailable: props.effectiveUnavailable,
+          restartLabel: props.restartLabel,
+          unavailable: props.unavailable,
+          unset: props.unset,
+        }),
+        limit.restart_required ? h("p", { className: "hkc-helper" }, props.restartHelper) : null,
+        limit.saved === null && numeric(limit.default_when_unset) !== null
+          ? h("p", { className: "hkc-helper" }, props.defaultWhenUnset(numeric(limit.default_when_unset)))
+          : null,
+        props.purposeHint
+          ? h("p", { className: "hkc-helper hkc-purpose-hint" }, props.purposeHint)
+          : null),
+      h("div", { className: "hkc-setting-controls" },
+        h("label", { className: "hkc-field-label", htmlFor: props.inputId }, props.newValueLabel),
+        h("input", {
+          id: props.inputId,
+          type: "number",
+          min: "1",
+          step: "1",
+          inputMode: "numeric",
+          value: draft,
+          "aria-label": props.t("newValueFor", { setting: label }),
+          "aria-describedby": props.hintId + (validation ? " " + props.validationId : ""),
+          "aria-invalid": Boolean(validation),
+          disabled: props.busy,
+          onChange: function (event) { props.onDraft(limit.key, event.target.value); },
+        }),
+        h("span", { id: props.hintId, className: "hkc-helper" }, props.hint),
+        validation ? h("span", { id: props.validationId, className: "hkc-inline-message", role: "status" }, props.t(validation)) : null,
+        rowError ? h("div", { className: "hkc-error", role: "alert" },
+          h("span", null, props.t(rowError.key)),
+          h(TechnicalDetails, { error: rowError, label: props.technicalLabel })) : null,
+        rowNote ? h("p", { className: "hkc-success", role: "status" }, props.t(rowNote)) : null,
+        h("div", { className: "hkc-editor-actions" },
+          h("button", {
+            type: "button",
+            disabled: props.busy || Boolean(validation) || draft === "",
+            "aria-label": props.t("saveFor", { setting: label }),
+            onClick: function () { props.onSave(limit.key); },
+          }, props.busy ? props.savingLabel : props.saveLabel),
+          draft !== "" ? h("button", {
+            type: "button",
+            disabled: props.busy,
+            onClick: function () { props.onDiscard(limit.key); },
+          }, props.discardLabel) : null)));
+  }
+
+  function LimitsPage() {
+    const hostContext = SDK.useI18n();
+    const hostLocale = hostContext && typeof hostContext.locale === "string" ? hostContext.locale : null;
+    const browserLocale = window.navigator && window.navigator.language;
+    const [locale, setLocale] = hooks.useState(function () {
+      return resolveLocale(readStoredLocale(), hostLocale, browserLocale);
+    });
+    const [localeFeedback, setLocaleFeedback] = hooks.useState("");
+    const [data, setData] = hooks.useState(null);
+    const [loadError, setLoadError] = hooks.useState(null);
+    const [loading, setLoading] = hooks.useState(false);
+    const [drafts, setDrafts] = hooks.useState({});
+    const [busyKeys, setBusyKeys] = hooks.useState({});
+    const [rowErrors, setRowErrors] = hooks.useState({});
+    const [rowNotes, setRowNotes] = hooks.useState({});
+
+    const t = function (key, values) { return text(locale, key, values); };
+
+    const load = hooks.useCallback(function () {
+      setLoading(true);
+      return SDK.fetchJSON(API + "/limits").then(function (payload) {
+        setData(payload);
+        setLoadError(null);
+      }).catch(function (error) {
+        setLoadError(describeError(error, "load"));
+      }).finally(function () {
+        setLoading(false);
+      });
+    }, []);
+
+    hooks.useEffect(function () { load(); }, [load]);
+
+    const chooseLocale = function (nextLocale) {
+      const safeLocale = normalizeLocale(nextLocale);
+      if (!safeLocale) return;
+      setLocale(safeLocale);
+      try {
+        window.localStorage.setItem(LOCALE_KEY, safeLocale);
+        setLocaleFeedback("savedForNextVisit");
+      } catch (_error) {
+        setLocaleFeedback("pageOnly");
+      }
+    };
+
+    const setDraft = function (key, value) {
+      setDrafts(function (previous) {
+        const next = Object.assign({}, previous);
+        next[key] = value;
+        return next;
+      });
+      setRowErrors(function (previous) {
+        const next = Object.assign({}, previous);
+        delete next[key];
+        return next;
+      });
+      setRowNotes(function (previous) {
+        const next = Object.assign({}, previous);
+        delete next[key];
+        return next;
+      });
+    };
+
+    const discardDraft = function (key) {
+      setDrafts(function (previous) {
+        const next = Object.assign({}, previous);
+        delete next[key];
+        return next;
+      });
+      setRowErrors(function (previous) {
+        const next = Object.assign({}, previous);
+        delete next[key];
+        return next;
+      });
+    };
+
+    const save = function (key) {
+      const raw = drafts[key];
+      const limit = (data && Array.isArray(data.limits) ? data.limits : []).find(function (entry) { return entry.key === key; });
+      const invalid = validationKey(raw === undefined ? "" : String(raw), limit && limit.saved,
+        keyMinimum(limit ? limit.key : ""));
+      if (!limit || invalid || raw === undefined || raw === "") return;
+      const value = Number(raw);
+      setBusyKeys(function (previous) {
+        const next = Object.assign({}, previous);
+        next[key] = true;
+        return next;
+      });
+      setRowErrors(function (previous) {
+        const next = Object.assign({}, previous);
+        delete next[key];
+        return next;
+      });
+      setRowNotes(function (previous) {
+        const next = Object.assign({}, previous);
+        delete next[key];
+        return next;
+      });
+      return SDK.fetchJSON(API + "/limits", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ key: key, value: value }),
+      }).then(function () {
+        setDrafts(function (previous) {
+          const next = Object.assign({}, previous);
+          delete next[key];
+          return next;
+        });
+        setRowNotes(function (previous) {
+          const next = Object.assign({}, previous);
+          next[key] = limit.restart_required ? "saveRestartSuccess" : "savePoolSuccess";
+          return next;
+        });
+        return load();
+      }).catch(function (error) {
+        const described = describeError(error, "save");
+        setRowErrors(function (previous) {
+          const next = Object.assign({}, previous);
+          next[key] = described;
+          return next;
+        });
+      }).finally(function () {
+        setBusyKeys(function (previous) {
+          const next = Object.assign({}, previous);
+          delete next[key];
+          return next;
+        });
+      });
+    };
+
+    const limits = data && Array.isArray(data.limits) ? data.limits : [];
+    const usage = data && data.usage ? data.usage : {};
+    const savedLabel = t("saved");
+    const effectiveLabel = t("effective");
+    const unavailable = t("unavailable");
+    const unset = t("unset");
+    const effectiveUnavailable = t("effectiveUnavailable");
+    const restartLabel = t("restartRequired");
+    const restartHelper = t("restartHelper");
+    const overLabel = t("overCapacity");
+    const statusLabel = t("currentStatus");
+    const gaugeLabel = function (used, capacity) { return t("gaugeLabel", { used: used, capacity: capacity }); };
+    const capacityUnavailableLabel = function (used) {
+      return t("capacityUnavailableUsage", { used: used });
+    };
+    const zeroCapacityLabel = function (used) {
+      return t("zeroCapacityUsage", { used: used });
+    };
+    const poolBackends = {};
+    (((data && data.usage) || {}).pools || []).forEach(function (pool) {
+      poolBackends[String(pool.pool)] = pool.backend;
+    });
+    const poolPurpose = function (backend) {
+      if (backend === "local") return t("poolHintLocal");
+      if (backend === "cloud") return t("poolHintCloud");
+      return null;
+    };
+    // Pool rows share one config-key shape; the title must say which backend
+    // the pool guards (hardware vs quota), resolved the same way as the
+    // purpose hint: live usage classification first, config-declared fallback.
+    const settingTitle = function (limit) {
+      const poolMatch = /^kanban\.worker_resources\.(.+)\.capacity$/.exec(limit.key);
+      if (poolMatch) {
+        const backend = poolBackends[poolMatch[1]] || limit.backend;
+        if (backend === "local") return t("settingPoolLocal");
+        if (backend === "cloud") return t("settingPoolCloud");
+        return t("settingPool");
+      }
+      return t(settingLabel(limit.key));
+    };
+    const settingPurpose = function (limit) {
+      const key = limit.key;
+      if (key === GLOBAL_KEY) return t("globalHint");
+      if (key === "kanban.max_in_progress_per_profile") return t("perProfileHint");
+      if (key === "kanban.max_spawn") return t("spawnHint");
+      if (key === "kanban.dispatch_interval_seconds") return t("intervalHint");
+      if (key === "kanban.failure_limit") return t("failureLimitHint");
+      if (key === "kanban.dispatch_stale_timeout_seconds") return t("staleTimeoutHint");
+      const poolMatch = /^kanban\.worker_resources\.(.+)\.capacity$/.exec(key);
+      if (poolMatch) {
+        // usage.pools is empty when pool usage is unavailable; the
+        // limit entry always carries the config-declared backend.
+        return poolPurpose(poolBackends[poolMatch[1]] || limit.backend);
+      }
+      return null;
+    };
+
+    return h("main", { className: "hkc" },
+      h("header", { className: "hkc-header" },
+        h("div", { className: "hkc-title-block" },
+          h("h1", null, t("pageTitle")),
+          h("p", { className: "hkc-helper" }, t("subtitle"))),
+        h("div", { className: "hkc-header-actions" },
+          h("label", { className: "hkc-language-field", htmlFor: "hkc-language" },
+            h("span", null, t("language")),
+            h("select", {
+              id: "hkc-language",
+              value: locale,
+              onChange: function (event) { chooseLocale(event.target.value); },
+            }, NATIVE_LANGUAGES.map(function (option) {
+              return h("option", { value: option.value, key: option.value }, option.label);
+            }))),
+          h("button", {
+            type: "button",
+            onClick: load,
+            disabled: loading,
+            "aria-label": t("retryLoad"),
+          }, loading ? t("refreshing") : t("refresh")))),
+      localeFeedback ? h("p", { className: "hkc-helper hkc-locale-feedback", role: "status", "aria-live": "polite" }, t(localeFeedback)) : null,
+      loadError && data ? h("div", { className: "hkc-warning", role: "alert" },
+        h("p", null, t("staleRefresh")),
+        h(TechnicalDetails, { error: loadError, label: t("technicalDetails") })) : null,
+      !data
+        ? h("section", { className: "hkc-card hkc-load-state", "aria-live": "polite" },
+            loading
+              ? h("p", null, t("loading"))
+              : h(React.Fragment, null,
+                  h("p", { className: "hkc-error" }, t(loadError ? loadError.key : "loadFailed")),
+                  h("button", { type: "button", onClick: load }, t("retry")),
+                  h(TechnicalDetails, { error: loadError, label: t("technicalDetails") })))
+        : h(React.Fragment, null,
+            h("div", { className: "hkc-top-grid" },
+              h("section", { className: "hkc-section" },
+                h("h2", null, t("globalSection")),
+                h(GlobalSummary, {
+                  title: t("globalCard"), usage: usage, limits: limits,
+                  savedCapLabel: t("savedCap"), unavailable: unavailable,
+                  capacityUnavailableLabel: capacityUnavailableLabel,
+                  zeroCapacityLabel: zeroCapacityLabel,
+                  savedLabel: savedLabel, effectiveLabel: effectiveLabel,
+                  effectiveUnavailable: effectiveUnavailable, restartLabel: restartLabel,
+                  restartHelper: restartHelper, overLabel: overLabel,
+                  statusLabel: statusLabel, gaugeLabel: gaugeLabel, unset: unset,
+                  waitingForWorkers: function (count) { return t("waitingForWorkers", { count: count }); },
+                  defaultWhenUnset: function (value) { return t("defaultWhenUnset", { value: value }); },
+                })),
+              h("section", { className: "hkc-section" },
+                h("h2", null, t("poolsSection")),
+                h(PoolSummary, {
+                  title: t("poolsCard"), usage: usage, limits: limits,
+                  empty: t("noPools"), unavailable: t("poolUsageUnavailable"),
+                  capacityUnavailableLabel: capacityUnavailableLabel, unset: unset,
+                  zeroCapacityLabel: zeroCapacityLabel,
+                  savedLabel: savedLabel, effectiveLabel: effectiveLabel,
+                  restartLabel: restartLabel,
+                  enforcement: data && data.enforcement,
+                  enforcementVerified: function (count) { return t("enforcementVerified", { count: count }); },
+                  enforcementDegraded: t("enforcementDegraded"),
+                  enforcementDisabled: t("enforcementDisabled"),
+                  enforcementUnverified: t("enforcementUnverified"),
+                  usageLabel: t("used") + " / " + t("capacity"),
+                  overLabel: overLabel, gaugeLabel: gaugeLabel,
+                  poolPurpose: poolPurpose,
+                }))),
+            h("div", { className: "hkc-bottom-grid" },
+              h("section", { className: "hkc-section" },
+                h("h2", null, t("profilesSection")),
+                h(ProfileSummary, {
+                  title: t("profilesCard"), usage: usage, empty: t("noProfiles"),
+                  usageErrors: data && data.usage_errors,
+                  usageUnavailable: t("profileUsageUnavailable"),
+                  profileLabel: t("profile"), runningLabel: t("running"),
+                  waitingLabel: t("waitingLabel"),
+                  capLabel: t("savedBootCap"), unavailable: unavailable,
+                  effectiveUnavailable: effectiveUnavailable, restartLabel: restartLabel,
+                })),
+              h("section", { className: "hkc-section" },
+                h("h2", null, t("settingsSection")),
+                h("div", { className: "hkc-card hkc-settings-card" },
+                  h("h3", { className: "hkc-card-title" }, t("settingsCard")),
+                  limits.map(function (limit, index) {
+                    const keyId = "hkc-setting-" + index;
+                    return h(SettingEditor, {
+                      key: limit.key,
+                      inputId: keyId,
+                      hintId: keyId + "-hint",
+                      validationId: keyId + "-validation",
+                      limit: limit,
+                      draft: drafts[limit.key],
+                      busy: Boolean(busyKeys[limit.key]),
+                      rowError: rowErrors[limit.key],
+                      rowNote: rowNotes[limit.key],
+                      t: t,
+                      keyLabel: t("settingsKey"),
+                      newValueLabel: t("newValue"),
+                      hint: t("inputHint"),
+                      savedLabel: savedLabel,
+                      effectiveLabel: effectiveLabel,
+                      effectiveUnavailable: effectiveUnavailable,
+                      restartLabel: restartLabel,
+                      unavailable: unavailable,
+                      unset: unset,
+                      statusLabel: statusLabel,
+                      restartHelper: restartHelper,
+                      technicalLabel: t("technicalDetails"),
+                      title: settingTitle(limit),
+                      defaultWhenUnset: function (value) { return t("defaultWhenUnset", { value: value }); },
+                      purposeHint: settingPurpose(limit),
+                      saveLabel: t("save"), savingLabel: t("saving"),
+                      discardLabel: t("discard"),
+                      onDraft: setDraft, onDiscard: discardDraft, onSave: save,
+                    });
+                  }))))));
+  }
+
+  window.__HERMES_PLUGINS__.register("hermes-kanban-capacity", LimitsPage);
+})();
