@@ -95,12 +95,12 @@ def _fixture_home(path: Path) -> Path:
             );
         """)
         db.executemany("INSERT INTO sessions VALUES (?,?,?,?,?,?,?,?)", [
-            ("session-a", "model-A", "provider", 10, 5, 40, 0, 0),
+            ("session-a", "model-A", "provider", 10, 5, 40, 7, 0),
             ("session-acp", "gemini-pro-agent", "bridge-acp", 0, 0, 0, 0, 0),
             ("session-unattributed-zero", "gemini-3.8-flash-high", None, 0, 0, 0, 0, 0),
         ])
         db.executemany("INSERT INTO session_model_usage VALUES (?,?,?,?,?,?,?,?)", [
-            ("session-a", "model-A", "provider", 10, 5, 40, 0, 0),
+            ("session-a", "model-A", "provider", 10, 5, 40, 7, 0),
             ("session-acp", "gemini-pro-agent", "bridge-acp", 0, 0, 0, 0, 0),
             ("session-unattributed-zero", "gemini-3.8-flash-high", None, 0, 0, 0, 0, 0),
         ])
@@ -154,11 +154,13 @@ def test_public_usage_tool_matches_bounded_report(tmp_path, monkeypatch):
     assert report["overall"]["known_only_total_tokens"] == 15
     # read = input + cache_read + cache_write over measured rows; the cache
     # split must reach the report or providers without cache accounting look
-    # artificially cheap next to providers that report one.
-    assert report["overall"]["known_only_read_tokens"] == 50
+    # artificially cheap next to providers that report one. cache_write folds
+    # into read_tokens (10+40+7=57) but must never leak into the exposed
+    # cache_read share (40, not 47).
+    assert report["overall"]["known_only_read_tokens"] == 57
     assert report["overall"]["known_only_cache_read_tokens"] == 40
     model_a = report["overall"]["by_model"]["provider/model-A"]
-    assert model_a["read_tokens"] == 50 and model_a["cache_read_tokens"] == 40
+    assert model_a["read_tokens"] == 57 and model_a["cache_read_tokens"] == 40
     assert model_a["write_tokens"] == 5
     assert report["overall"]["missing_reasons"] == {
         "session_not_found": 1,

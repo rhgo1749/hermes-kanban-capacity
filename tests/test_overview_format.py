@@ -69,6 +69,24 @@ class OverviewFormatTests(unittest.TestCase):
         self.assertIn("cache hit unknown", text)
         self.assertNotIn("cache hit 0%", text)
 
+    def test_positive_cache_share_below_one_percent_never_renders_zero(self):
+        data = fixture()
+        strata = data["overall"]["by_model"]["strata/qwen3.8-flash-next-strata-iq3-s"]
+        strata["read_tokens"] = 1_000_000
+        strata["cache_read_tokens"] = 100
+        text = m._render_overview(data, None)
+        self.assertIn("cache hit <1%", text)
+        self.assertNotIn("cache hit 0%", text)
+
+    def test_bool_cache_counter_is_unknown_not_a_percentage(self):
+        # Numeric guards use type(x) is int (mirroring the engine's
+        # valid_token), so a bool can never price a token bucket.
+        data = fixture()
+        strata = data["overall"]["by_model"]["strata/qwen3.8-flash-next-strata-iq3-s"]
+        strata["cache_read_tokens"] = True
+        text = m._render_overview(data, None)
+        self.assertIn("cache hit unknown", text)
+
     def test_host_declared_bridge_model_row_is_marked_as_estimate(self):
         # Bridge-provider usage rows are adapter-local estimates routed through
         # the core accounting path; a provider the host declared in the

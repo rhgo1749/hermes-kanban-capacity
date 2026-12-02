@@ -134,7 +134,9 @@ def _save_baseline(home: Path, since: int) -> None:
 
 
 def _exact_tokens(value) -> str:
-    return f"{value:,}" if isinstance(value, int) else "unobserved"
+    # type(x) is int, never isinstance: a bool must never price a token bucket
+    # (mirrors the engine's valid_token guard in local_usage.py).
+    return f"{value:,}" if type(value) is int else "unobserved"
 
 
 def _label(value: str) -> str:
@@ -146,12 +148,12 @@ def _read_sort_key(item: tuple[str, dict]) -> int:
     """Read-side token counts sort numerically; unknown counts stay last, never as zero."""
     for key in ("read_tokens", "known_only_read_tokens"):
         value = item[1].get(key)
-        if isinstance(value, int):
+        if type(value) is int:
             return value
     total = item[1].get("total_tokens")
     if total is None:
         total = item[1].get("known_only_total_tokens")
-    return total if isinstance(total, int) else -1
+    return total if type(total) is int else -1
 
 
 def _cache_hit_text(bucket: dict, is_bridge: bool) -> str:
@@ -166,25 +168,30 @@ def _cache_hit_text(bucket: dict, is_bridge: bool) -> str:
         return "cache hit unknown"
     read = bucket.get("read_tokens")
     cache_read = bucket.get("cache_read_tokens")
-    if (not isinstance(read, int) or read <= 0
-            or not isinstance(cache_read, int) or cache_read <= 0):
+    if (type(read) is not int or read <= 0
+            or type(cache_read) is not int or cache_read <= 0):
         return "cache hit unknown"
-    return f"cache hit {round(cache_read * 100 / read)}%"
+    share = round(cache_read * 100 / read)
+    if share == 0:
+        # A positive cache mass that rounds below one percent must not render
+        # as a measured 0% — that would read as "no cache used".
+        return "cache hit <1%"
+    return f"cache hit {share}%"
 
 
 def _render_overview(data: dict, board: str | None,
                      bridge_providers: frozenset[str] = frozenset()) -> str:
     overall = data.get("overall") or {}
     stamp = _clock(data.get("generated_at_iso") or "")
-    if stamp == "-" and isinstance(data.get("generated_at"), int):
+    if stamp == "-" and type(data.get("generated_at")) is int:
         stamp = datetime.fromtimestamp(data["generated_at"]).strftime("%m-%d %H:%M")
     since = data.get("usage_since")
     period = ("since " + datetime.fromtimestamp(since).strftime("%m-%d %H:%M")
-              if isinstance(since, int) and since > 0 else "full history")
+              if type(since) is int and since > 0 else "full history")
     scope = f"board {_label(board)}" if board else "all boards"
     read = overall.get("known_only_read_tokens")
     write = overall.get("known_only_output_tokens")
-    processed = read + write if isinstance(read, int) and isinstance(write, int) else None
+    processed = read + write if type(read) is int and type(write) is int else None
     lines = ["**📊 Kanban token usage**", f"{scope} · {period}", f"queried {stamp}", "",
              f"**Processed tokens {_exact_tokens(processed)}**",
              f"read {_exact_tokens(read)} · write {_exact_tokens(write)}"]
