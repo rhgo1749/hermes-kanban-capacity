@@ -37,11 +37,11 @@ Two independent enforcement layers must never be conflated:
    ``null`` with a reason and ``restart_required = true``. The effective value
    is never fabricated from the saved YAML.
 
-Writes go only through the canonical writer sequence
-(``require_readable_config_before_write`` -> ``_set_nested`` ->
-``_write_user_config`` raw-config atomic replace, exactly what
-``hermes_cli.config.set_config_value`` performs minus the CLI-only guards),
-with a strict whitelist. Rejected writes touch the config file zero times.
+Writes go only through the public ``hermes_cli.config.save_config``
+writer (``merge_existing=True``), which acquires Core's config lock, enforces
+managed-key handling, deep-merges under the existing ``config.yaml``, and
+performs an atomic replace, guarded by a strict whitelist and existing-pool
+check. Rejected writes touch the config file zero times.
 
 The core identity gate (host -> cookie/token -> enabled middleware)
 authenticates but does not authorize mutation, so ``PATCH`` re-asserts a
@@ -443,17 +443,98 @@ def _lock_holder_pid(lock_path: Path) -> Optional[int]:
     return None
 
 
-def _process_hermes_home(pid: int) -> Optional[Path]:
-    """The process's ``HERMES_HOME`` from ``/proc/<pid>/environ`` (None if absent)."""
+def _candidate_homes(home: Path) -> list[Path]:
+    """Main home plus every profile home: each gateway owns one of these."""
+    homes = [home]
+    profiles = home / "profiles"
     try:
-        raw = Path(f"/proc/{pid}/environ").read_bytes()
+        if profiles.is_dir():
+            homes.extend(p for p in sorted(profiles.iterdir()) if p.is_dir())
     except OSError:
+        pass
+    return homes
+
+
+def _read_json_dict(path: Path) -> Optional[dict[str, Any]]:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
         return None
-    home = ""
-    for entry in raw.split(b"\0"):
-        if entry.startswith(b"HERMES_HOME="):
-            home = entry[len(b"HERMES_HOME="):].decode("utf-8", "replace").strip()
-    return Path(home) if home else None
+    return data if isinstance(data, dict) else None
+
+
+def _home_matches_process(candidate: Path, pid: int, ticks: int) -> bool:
+    """True when ``candidate`` holds a live identity or marker record for ``(pid, ticks)``."""
+    marker_dir = candidate / _MARKER_DIR
+    try:
+        if marker_dir.is_dir():
+            for marker in sorted(marker_dir.glob("*.json")):
+                data = _read_json_dict(marker)
+                if data is None:
+                    continue
+                if (
+                    type(data.get("gateway_pid")) is int
+                    and data["gateway_pid"] == pid
+                    and type(data.get("proc_start_ticks")) is int
+                    and data["proc_start_ticks"] == ticks
+                ):
+                    return True
+    except OSError:
+        pass
+
+    try:
+        candidate_resolved = candidate.resolve()
+    except OSError:
+        candidate_resolved = candidate
+
+    for name in ("gateway.pid", "gateway_state.json"):
+        data = _read_json_dict(candidate / name)
+        if data is None:
+            continue
+        if (
+            type(data.get("pid")) is not int
+            or data["pid"] != pid
+            or type(data.get("start_time")) is not int
+            or data["start_time"] != ticks
+        ):
+            continue
+        rec_home = data.get("hermes_home")
+        if isinstance(rec_home, str) and rec_home.strip():
+            try:
+                rec_path = Path(rec_home).expanduser()
+                if rec_path.exists() and rec_path.resolve() != candidate_resolved:
+                    continue
+            except OSError:
+                continue
+        return True
+    return False
+
+
+def _process_hermes_home(pid: int) -> Optional[Path]:
+    """Match a live process ``pid`` against the homes ``_marker_roots`` lists.
+
+    Never reads ``/proc`` process environments. Uses ``/proc/<pid>/stat`` starttime
+    together with each candidate home's own gateway identity files
+    (``gateway.pid``, ``gateway_state.json``) and live admission markers.
+    Returns ``None`` unless a single unambiguous home matches so callers fail
+    closed to ``restart_required``.
+    """
+    ticks = _proc_start_ticks(pid)
+    if ticks is None:
+        return None
+    seen: dict[Path, Path] = {}
+    for candidate in _candidate_homes(_dashboard_home()):
+        try:
+            resolved = candidate.resolve()
+        except OSError:
+            resolved = candidate
+        seen.setdefault(resolved, candidate)
+    matches = [
+        candidate
+        for candidate in seen.values()
+        if _home_matches_process(candidate, pid, ticks)
+    ]
+    return matches[0] if len(matches) == 1 else None
 
 
 # A last-known-good copy counts as the holder's own boot read when it lands in
@@ -528,16 +609,7 @@ def _dispatcher_boot_fresh(kanban_root: Path) -> bool:
 
 def _marker_roots(home: Path) -> list[Path]:
     """Main home plus every profile home: each gateway writes under ITS home."""
-    roots = [home / _MARKER_DIR]
-    profiles = home / "profiles"
-    try:
-        if profiles.is_dir():
-            roots.extend(
-                p / _MARKER_DIR for p in sorted(profiles.iterdir()) if p.is_dir()
-            )
-    except OSError:
-        pass
-    return roots
+    return [candidate / _MARKER_DIR for candidate in _candidate_homes(home)]
 
 
 def _enforcement_status(home: Path) -> dict[str, Any]:
@@ -740,14 +812,12 @@ def _validate_patch(payload: Any) -> tuple[str, int]:
 
 
 def _canonical_write(key: str, value: int) -> dict[str, Any]:
-    """Read-modify-write through the canonical hermes_cli.config writer.
+    """Write a single whitelisted ``kanban.*`` integer via ``save_config``.
 
-    Mirrors ``set_config_value``'s core sequence exactly: fail-closed raw
-    read (``require_readable_config_before_write`` refuses to clobber an
-    unreadable/unparseable file), ``_set_nested`` (lists are never grown;
-    shadowing dotted-key writes raise), then raw-config-only atomic write
-    back (``_write_user_config``). No hand-rolled CAS, no shadow store.
-    Raises HTTPException before any write when validation fails.
+    Pre-validates against a fail-closed raw read (``require_readable_config_before_write``)
+    so unknown pools and non-mapping parents reject with 400 before touching disk,
+    then delegates the locked, managed-key-aware, deep-merged atomic write to the
+    public ``hermes_cli.config.save_config({"kanban": ...}, merge_existing=True)``.
     """
     from hermes_cli import config as hconfig
 
@@ -766,22 +836,43 @@ def _canonical_write(key: str, value: int) -> dict[str, Any]:
             detail=f"config.yaml refused write (fail closed): {exc}",
         ) from exc
 
+    kanban_raw = raw.get("kanban")
+    if kanban_raw is not None and not isinstance(kanban_raw, dict):
+        raise HTTPException(
+            status_code=400,
+            detail="config path rejected: kanban section is not a mapping",
+        )
+
     match = POOL_CAPACITY_RE.match(key)
     if match is not None:
         pool = match.group(1)
-        pools = raw.get("kanban", {}).get("worker_resources") if isinstance(raw.get("kanban"), dict) else None
+        pools = kanban_raw.get("worker_resources") if isinstance(kanban_raw, dict) else None
         if not isinstance(pools, dict) or pool not in pools:
             raise HTTPException(
                 status_code=400,
                 detail=f"unknown worker resource pool {pool!r}: writes only target existing pools, never create one",
             )
+        if pools[pool] is not None and not isinstance(pools[pool], dict):
+            raise HTTPException(
+                status_code=400,
+                detail=f"config path rejected: kanban.worker_resources.{pool} is not a mapping",
+            )
+        kanban_patch: dict[str, Any] = {"worker_resources": {pool: {"capacity": value}}}
+    else:
+        kanban_patch = {_short_key(key): value}
 
+    key_path = tuple(key.split("."))
     try:
-        hconfig._set_nested(raw, key, value)
-    except (ValueError, TypeError) as exc:
-        raise HTTPException(status_code=400, detail=f"config path rejected: {exc}") from exc
-
-    hconfig._write_user_config(config_path, raw)
+        hconfig.save_config(
+            {"kanban": kanban_patch},
+            merge_existing=True,
+            preserve_keys={key_path},
+        )
+    except Exception as exc:
+        raise HTTPException(
+            status_code=503,
+            detail=f"config.yaml refused write (fail closed): {exc}",
+        ) from exc
     return {"path": str(config_path)}
 
 

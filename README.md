@@ -133,7 +133,7 @@ kanban:
 
 For transparency before installing:
 
-- **Read access**: Opens Kanban SQLite databases (`kanban.db`, `kanban/boards/*/kanban.db`) and profile session databases (`profiles/*/state.db`) in read-only mode (`mode=ro`), reads Hermes/profile `config.yaml` files, and reads `/proc/<pid>/stat` on Linux to verify live enforcement markers.
+- **Read access**: Opens Kanban SQLite databases (`kanban.db`, `kanban/boards/*/kanban.db`) and profile session databases (`profiles/*/state.db`) in read-only mode (`mode=ro`), reads Hermes/profile `config.yaml` files (plus `backups/config/config.yaml.good.*`, `gateway.pid`, `gateway_state.json`, and `plugin-data/kanban-pool-admission/instances/*.json` markers), and on Linux reads `/proc/<pid>/stat`, `/proc/locks`, and `/proc/uptime` to verify live enforcement markers and match the dispatcher lock holder's boot config (never `/proc/<pid>/environ`).
 - **Write access**:
   - `config.yaml` — only whitelisted `kanban.*` keys on explicit dashboard saves, through Hermes Core's canonical config writer.
   - `<HERMES_HOME>/plugin-data/kanban-usage/usage-baseline.json` — only on explicit `/kanban-usage --reset`.
