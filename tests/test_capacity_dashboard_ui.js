@@ -690,6 +690,103 @@ async function runTests() {
     console.log('Enforcement badge states (verified/unverified/degraded/disabled) passed.');
   }
 
+  // Usage tab: envelope rendering and the cache-hit honesty invariants.
+  {
+    const usagePayload = {
+      watermark: { since: 1795972042, set_at: '2026-11-30T02:07:22' },
+      bridge_providers: ['antigravity-acp'],
+      error: null,
+      report: {
+        schema_id: 'kanban-usage-read-v3',
+        read_only: true,
+        overall: {
+          runs: 566, known_runs: 318, unknown_runs: 248, coverage: 'partial',
+          known_only_read_tokens: 1424909649, known_only_output_tokens: 5299875,
+          missing_reasons: { worker_session_id_missing: 241, zero_usage_unattributed: 5 },
+          by_profile: {
+            'kanban-developer': { runs: 117, read_tokens: 1123288311, write_tokens: 3071463 },
+            'kanban-main': { runs: 254, read_tokens: null, write_tokens: null },
+          },
+          by_model: {
+            'antigravity-acp/gemini-4-hydrogen-high': {
+              provider: 'antigravity-acp', model: 'gemini-4-hydrogen-high',
+              observations: 48, known_observations: 48,
+              read_tokens: 927191095, write_tokens: 1498213, cache_read_tokens: 0,
+            },
+            'basalt/qwen3.8-flash-next': {
+              provider: 'basalt', model: 'qwen3.8-flash-next',
+              observations: 104, known_observations: 104,
+              read_tokens: 250125554, write_tokens: 2585129, cache_read_tokens: 239944717,
+            },
+            'tiny/tiny-model': {
+              provider: 'tiny', model: 'tiny-model',
+              observations: 3, known_observations: 3,
+              read_tokens: 5000000, write_tokens: 100, cache_read_tokens: 10000,
+            },
+            'unknown/gemini-4-hydrogen-high': {
+              provider: 'unknown', model: 'gemini-4-hydrogen-high',
+              observations: 5, known_observations: 0,
+              read_tokens: null, write_tokens: null, cache_read_tokens: null,
+            },
+          },
+        },
+        boards: {
+          'ctrl-hangul': { runs: 254, known_runs: 160, known_only_read_tokens: 629096959, known_only_output_tokens: 2752807 },
+          'empty-board': { runs: 0, known_runs: 0, known_only_read_tokens: null, known_only_output_tokens: null },
+        },
+      },
+    };
+    const routeJSON = async (url) => (url.endsWith('/usage') ? usagePayload : makePayload());
+    const mounted = await mount({ hostLocale: 'en-US', fetchJSON: routeJSON });
+    assert(!document.body.textContent.includes('Processed tokens'),
+      'the usage engine is not read until the tab is opened');
+    assert.strictEqual(mounted.apiCalls.filter(c => c.url.endsWith('/usage')).length, 0,
+      'no /usage fetch before the tab is opened');
+
+    await act(async () => {
+      buttonByText('Usage').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    });
+    assert(document.body.textContent.includes('Processed tokens'), 'usage headline renders');
+    assert(document.body.textContent.includes('1,430,209,524'), 'processed = read + write');
+    assert(document.body.textContent.includes('since 2026-11-30T02:07:22'), 'watermark window label');
+    assert(document.body.textContent.includes('Partial aggregation: unobserved usage is not zero.'));
+    assert(document.body.textContent.includes('worker_session_id_missing × 241'), 'unobserved reasons');
+    assert(document.body.textContent.includes('96%'), 'measured cache share renders');
+    assert(document.body.textContent.includes('unknown (estimate)'),
+      'host-declared bridge row never renders a measured share');
+    assert(document.body.textContent.includes('<1%'),
+      'a positive share rounding below one renders <1%, never 0%');
+    assert(document.body.textContent.includes('antigravity-acp · gemini-4-hydrogen-high'));
+    assert(document.body.textContent.includes('1,123,288,311'), 'profile read rollup renders');
+    assert(document.body.textContent.includes('629,096,959'), 'board read rollup renders');
+    const usageText = document.body.textContent;
+    assert(!/(^|[^\d.])0(%| percent)/.test(usageText.split('By model')[1] || ''),
+      'no measured 0% claim inside the model table');
+    await unmount(mounted.root);
+
+    const noWatermark = JSON.parse(JSON.stringify(usagePayload));
+    noWatermark.watermark = { since: null, set_at: null };
+    const fullHistory = await mount({ hostLocale: 'en-US', fetchJSON: async (url) => (url.endsWith('/usage') ? noWatermark : makePayload()) });
+    await act(async () => {
+      buttonByText('Usage').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    });
+    assert(document.body.textContent.includes('full history'), 'absent watermark reads full history');
+    await unmount(fullHistory.root);
+
+    const failedReport = JSON.parse(JSON.stringify(usagePayload));
+    failedReport.report = null;
+    failedReport.error = 'sqlite3.Error: source database unavailable';
+    const failed = await mount({ hostLocale: 'en-US', fetchJSON: async (url) => (url.endsWith('/usage') ? failedReport : makePayload()) });
+    await act(async () => {
+      buttonByText('Usage').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    });
+    assert(document.body.textContent.includes('The usage report source was unavailable; missing data is not zero.'),
+      'a failed engine read is visible, never a zeroed report');
+    assert(document.body.textContent.includes('Retry loading usage'));
+    await unmount(failed.root);
+    console.log('Usage tab envelope, cache-hit invariants and fail-open rendering passed.');
+  }
+
   console.log('ALL kanban-capacity UI real React tests PASSED.');
 }
 

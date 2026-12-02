@@ -552,3 +552,61 @@
     gap: 24px;
   }
 }
+
+.hkc-tabs {
+  display: flex;
+  gap: 4px;
+  padding: 4px;
+  border: 1px solid currentColor;
+  border-radius: 12px;
+  width: max-content;
+}
+
+.hkc-tab {
+  border: 0;
+  background: transparent;
+  border-radius: 8px;
+  padding: 6px 14px;
+  font: inherit;
+  cursor: pointer;
+  color: inherit;
+}
+
+.hkc-tab-active {
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+
+.hkc-usage-headline .hkc-usage-total {
+  font-size: 1.6rem;
+  font-weight: 700;
+  margin: 4px 0;
+}
+
+.hkc-usage-table {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  overflow-x: auto;
+}
+
+.hkc-usage-row {
+  display: grid;
+  grid-template-columns: var(--hkc-usage-tracks);
+  gap: 12px;
+  align-items: baseline;
+  min-width: 480px;
+}
+
+.hkc-usage-head {
+  font-size: 0.8rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  opacity: 0.75;
+}
+
+.hkc-usage-numeric {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}

@@ -21,7 +21,10 @@ watermarked view: its default window starts at the stored watermark
 (`<HERMES_HOME>/plugin-data/kanban-usage/usage-baseline.json`), `--full`
 reads all history, and only an explicit user-requested `/kanban-usage --reset`
 moves the watermark. The tool takes explicit `since`/`until` bounds instead
-and never moves the watermark.
+and never moves the watermark. The dashboard **Usage tab** renders the same
+watermarked report for humans via the plugin's own read-only `GET /usage`
+endpoint; it is not a lookup path for this skill — keep using
+`kanban_usage_summary`, and never call the dashboard API as a fallback.
 
 ## Report semantics
 

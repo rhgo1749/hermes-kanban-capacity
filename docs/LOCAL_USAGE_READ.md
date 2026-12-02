@@ -1,12 +1,14 @@
 # Local usage read contract (read-only)
 
-This bounded **read-only local diagnostic** backs the `/kanban-usage` command
-and the `kanban_usage_summary` tool / `usage-report` skill. The engine is
-`local_usage.py` at the plugin (repository) root, reached in-process by both
-consumers.
+This bounded **read-only local diagnostic** backs the `/kanban-usage` command,
+the `kanban_usage_summary` tool / `usage-report` skill, and the dashboard
+**Usage tab** (`GET /api/plugins/hermes-kanban-capacity/usage`). The engine is
+`local_usage.py` at the plugin (repository) root, reached in-process by all
+three consumers.
 No listener, unauthenticated endpoint, socket, database ACL, or Hermes Core
-patch is introduced. The Kanban dashboard surfaces (board/queue state) are a
-separate product; no dashboard API returns token usage.
+patch is introduced. The Kanban dashboard capacity surfaces (board/queue
+state, limits) are a separate product; the usage endpoint returns only the
+report envelope described here and writes nothing.
 
 ## Contract
 
@@ -58,6 +60,20 @@ its only storage channel). `/kanban-usage --full` ignores the watermark; only an
 explicit `/kanban-usage --reset` moves it. Per-call explicit time bounds are a
 tool-only capability (`since`/`until`); the tool never moves the watermark.
 The watermark is a filter, not a deletion — Kanban history is untouched.
+
+## Dashboard usage endpoint
+
+`GET /usage` returns the envelope
+`{watermark: {since, set_at}, bridge_providers: [...], report: <kanban-usage-read-v3> | null, error: <string | null>}`.
+Exactly one of `report`/`error` is populated: a failed engine read is visible,
+never a zeroed report. `watermark` is read from the same file the slash command
+reads and writes (a missing or corrupt file means a full-history read); the
+endpoint never writes it. `bridge_providers` is the same host declaration the
+slash renderer receives via `ctx.get_config`, normalized (lowercased, sorted,
+malformed entries dropped) so the tab renders bridge rows as estimates. The
+tab itself must keep the renderer invariants: bridge or zero/absent
+`cache_read_tokens` renders `unknown` (never `0%`), positive shares rounding
+below one render `<1%`, and non-integer counts render *unobserved*, never zero.
 
 ## Tool surface
 
