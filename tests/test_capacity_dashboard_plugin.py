@@ -773,6 +773,75 @@ def test_enforcement_unknown_marker_state_counts_degraded(limits_home):
     body = _make_client().get(PREFIX + "/limits").json()
     assert _enforcement(body)["state"] == "degraded"
 
+# ---------------------------------------------------------------------------
+# GET /usage — read-only usage envelope (watermark + bridge passthrough)
+# ---------------------------------------------------------------------------
+
+def test_get_usage_envelope_shape_and_full_history_default(limits_home):
+    """No watermark file -> full-history read; envelope never fabricates."""
+    client = _make_client()
+    response = client.get(PREFIX + "/usage")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["watermark"] == {"since": None, "set_at": None}
+    assert body["bridge_providers"] == []
+    # Exactly one of report/error is populated — a failed read is visible,
+    # never a zeroed report.
+    assert (body["report"] is None) != (body["error"] is None)
+    if body["report"] is not None:
+        assert body["report"]["schema_id"] == "kanban-usage-read-v3"
+        assert body["report"]["read_only"] is True
+        assert body["report"]["usage_since"] is None
+
+
+def test_get_usage_surfaces_watermark_window(limits_home):
+    """The slash command's watermark file drives the dashboard window."""
+    baseline = limits_home / "plugin-data" / "kanban-usage" / "usage-baseline.json"
+    baseline.parent.mkdir(parents=True)
+    baseline.write_text(json.dumps({"since": 1795972042, "set_at": "2026-11-30T02:07:22"}), encoding="utf-8")
+    body = _make_client().get(PREFIX + "/usage").json()
+    assert body["watermark"] == {"since": 1795972042, "set_at": "2026-11-30T02:07:22"}
+    if body["report"] is not None:
+        assert body["report"]["usage_since"] == 1795972042
+
+
+def test_get_usage_corrupt_watermark_reads_full_history(limits_home):
+    baseline = limits_home / "plugin-data" / "kanban-usage" / "usage-baseline.json"
+    baseline.parent.mkdir(parents=True)
+    baseline.write_text("{not json", encoding="utf-8")
+    body = _make_client().get(PREFIX + "/usage").json()
+    assert body["watermark"] == {"since": None, "set_at": None}
+
+
+def test_get_usage_bridge_providers_passthrough_normalised(limits_home):
+    """Host-declared bridge settings reach the renderer lowercased and sorted;
+    malformed entries are dropped, never guessed."""
+    config = limits_home / "config.yaml"
+    config.write_text(
+        config.read_text(encoding="utf-8")
+        + "plugins:\n"
+        "  entries:\n"
+        "    hermes-kanban-capacity:\n"
+        "      settings:\n"
+        "        bridge_providers:\n"
+        "          - Antigravity-ACP\n"
+        "          - '  Inkling-Local  '\n"
+        "          - 42\n",
+        encoding="utf-8",
+    )
+    body = _make_client().get(PREFIX + "/usage").json()
+    assert body["bridge_providers"] == ["antigravity-acp", "inkling-local"]
+
+
+def test_get_usage_is_read_only(limits_home):
+    """The usage route never mutates watermark or config state."""
+    baseline = limits_home / "plugin-data" / "kanban-usage" / "usage-baseline.json"
+    baseline.parent.mkdir(parents=True)
+    baseline.write_text(json.dumps({"since": 123, "set_at": "x"}), encoding="utf-8")
+    before = (baseline.read_bytes(), _config_sha(limits_home))
+    _make_client().get(PREFIX + "/usage")
+    assert (baseline.read_bytes(), _config_sha(limits_home)) == before
+
 
 def test_canonical_write_uses_public_save_config_and_deep_merges_kanban(limits_home, monkeypatch):
     """Writes use public save_config(..., merge_existing=True) and never private helpers."""

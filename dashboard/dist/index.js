@@ -108,6 +108,39 @@
       settingsKey: "Configuration key",
       currentStatus: "Current saved and effective status",
       retryLoad: "Retry loading limits",
+      capacityTab: "Capacity",
+      usageTab: "Usage",
+      usageWindowFull: "full history",
+      usageWindowSince: "since {when}",
+      usageRunsLabel: "runs",
+      usageObservedLabel: "observed",
+      usageUnobservedLabel: "unobserved",
+      usageProcessedLabel: "Processed tokens",
+      usageReadLabel: "read",
+      usageWriteLabel: "write",
+      usageUnobservedValue: "unobserved",
+      usagePartialTitle: "Partial aggregation: unobserved usage is not zero.",
+      usageReasonPrefix: "Unobserved reason: {reason} × {count}",
+      usageByProfileSection: "By profile",
+      usageByModelSection: "By model",
+      usageByBoardSection: "By board",
+      usageProfileColumn: "Profile",
+      usageModelColumn: "Model",
+      usageBoardColumn: "Board",
+      usageReadColumn: "Read",
+      usageWriteColumn: "Write",
+      usageCacheColumn: "Cache hit",
+      usageRunsColumn: "Runs",
+      usageObservedColumn: "Observed / runs",
+      usageCacheUnknown: "unknown",
+      usageCacheEstimate: "unknown (estimate)",
+      usageCacheBelowOne: "<1%",
+      usageUnavailableTitle: "The usage report source was unavailable; missing data is not zero.",
+      usageNoModels: "No model observations in this window.",
+      usageNoProfiles: "No profile activity in this window.",
+      usageNoBoards: "No boards reported runs in this window.",
+      usageLoadFailed: "Usage report failed to load",
+      retryUsage: "Retry loading usage",
     },
     ko: {
       pageTitle: "kanban-capacity",
@@ -199,6 +232,39 @@
       settingsKey: "설정 키",
       currentStatus: "현재 저장 및 적용 상태",
       retryLoad: "제한 정보 다시 불러오기",
+      capacityTab: "수용량",
+      usageTab: "사용량",
+      usageWindowFull: "전체 이력",
+      usageWindowSince: "{when} 이후",
+      usageRunsLabel: "실행",
+      usageObservedLabel: "관측",
+      usageUnobservedLabel: "미관측",
+      usageProcessedLabel: "처리 토큰",
+      usageReadLabel: "입력",
+      usageWriteLabel: "출력",
+      usageUnobservedValue: "미관측",
+      usagePartialTitle: "부분 집계: 미관측 사용량은 0이 아닙니다.",
+      usageReasonPrefix: "미관측 사유: {reason} × {count}건",
+      usageByProfileSection: "프로필별",
+      usageByModelSection: "모델별",
+      usageByBoardSection: "보드별",
+      usageProfileColumn: "프로필",
+      usageModelColumn: "모델",
+      usageBoardColumn: "보드",
+      usageReadColumn: "입력",
+      usageWriteColumn: "출력",
+      usageCacheColumn: "캐시 적중",
+      usageRunsColumn: "실행",
+      usageObservedColumn: "관측 / 실행",
+      usageCacheUnknown: "알 수 없음",
+      usageCacheEstimate: "알 수 없음(추정)",
+      usageCacheBelowOne: "1% 미만",
+      usageUnavailableTitle: "사용량 보고 소스를 사용할 수 없습니다. 누락은 0이 아닙니다.",
+      usageNoModels: "이 창구에 모델 관측이 없습니다.",
+      usageNoProfiles: "이 창구에 프로필 활동이 없습니다.",
+      usageNoBoards: "이 창구에 실행을 보고한 보드가 없습니다.",
+      usageLoadFailed: "사용량 보고 불러오기 실패",
+      retryUsage: "사용량 다시 불러오기",
     },
     zh: {
       pageTitle: "kanban-capacity",
@@ -290,6 +356,39 @@
       settingsKey: "配置键",
       currentStatus: "当前已保存和生效状态",
       retryLoad: "重新加载限制信息",
+      capacityTab: "容量",
+      usageTab: "用量",
+      usageWindowFull: "全部历史",
+      usageWindowSince: "自 {when} 起",
+      usageRunsLabel: "运行",
+      usageObservedLabel: "已观测",
+      usageUnobservedLabel: "未观测",
+      usageProcessedLabel: "已处理令牌",
+      usageReadLabel: "读取",
+      usageWriteLabel: "写入",
+      usageUnobservedValue: "未观测",
+      usagePartialTitle: "部分聚合：未观测用量不是零。",
+      usageReasonPrefix: "未观测原因：{reason} × {count}",
+      usageByProfileSection: "按配置档",
+      usageByModelSection: "按模型",
+      usageByBoardSection: "按看板",
+      usageProfileColumn: "配置档",
+      usageModelColumn: "模型",
+      usageBoardColumn: "看板",
+      usageReadColumn: "读取",
+      usageWriteColumn: "写入",
+      usageCacheColumn: "缓存命中",
+      usageRunsColumn: "运行",
+      usageObservedColumn: "已观测 / 运行",
+      usageCacheUnknown: "未知",
+      usageCacheEstimate: "未知（估算）",
+      usageCacheBelowOne: "<1%",
+      usageUnavailableTitle: "用量报告源不可用；缺失数据不是零。",
+      usageNoModels: "此窗口内没有模型观测。",
+      usageNoProfiles: "此窗口内没有配置档活动。",
+      usageNoBoards: "此窗口内没有看板报告运行。",
+      usageLoadFailed: "用量报告加载失败",
+      retryUsage: "重新加载用量",
     },
     ja: {
       pageTitle: "kanban-capacity",
@@ -381,6 +480,39 @@
       settingsKey: "設定キー",
       currentStatus: "現在の保存値と有効状態",
       retryLoad: "制限を再読み込み",
+      capacityTab: "容量",
+      usageTab: "使用量",
+      usageWindowFull: "全履歴",
+      usageWindowSince: "{when} 以降",
+      usageRunsLabel: "実行",
+      usageObservedLabel: "観測",
+      usageUnobservedLabel: "未観測",
+      usageProcessedLabel: "処理トークン",
+      usageReadLabel: "入力",
+      usageWriteLabel: "出力",
+      usageUnobservedValue: "未観測",
+      usagePartialTitle: "部分集計：未観測の使用量はゼロではありません。",
+      usageReasonPrefix: "未観測理由: {reason} × {count}",
+      usageByProfileSection: "プロファイル別",
+      usageByModelSection: "モデル別",
+      usageByBoardSection: "ボード別",
+      usageProfileColumn: "プロファイル",
+      usageModelColumn: "モデル",
+      usageBoardColumn: "ボード",
+      usageReadColumn: "入力",
+      usageWriteColumn: "出力",
+      usageCacheColumn: "キャッシュヒット",
+      usageRunsColumn: "実行",
+      usageObservedColumn: "観測 / 実行",
+      usageCacheUnknown: "不明",
+      usageCacheEstimate: "不明（推定）",
+      usageCacheBelowOne: "1%未満",
+      usageUnavailableTitle: "使用量レポートのソースが利用できません。欠損はゼロではありません。",
+      usageNoModels: "この窓にモデル観測はありません。",
+      usageNoProfiles: "この窓にプロファイル活動はありません。",
+      usageNoBoards: "この窓に実行を報告したボードはありません。",
+      usageLoadFailed: "使用量レポートの読み込みに失敗",
+      retryUsage: "使用量を再読み込み",
     },
   };
 
@@ -414,6 +546,165 @@
     if (value === null || value === undefined || value === "") return null;
     const result = Number(value);
     return Number.isFinite(result) ? result : null;
+  }
+
+  function tokenText(value, unobservedLabel) {
+    // JSON integers only: mirrors the engine's valid_token and the slash
+    // renderer's `type(x) is int` guard — a bool or float never prices a
+    // token bucket. Missing counts render as the unobserved label, never 0.
+    return typeof value === "number" && Number.isSafeInteger(value)
+      ? value.toLocaleString("en-US")
+      : unobservedLabel;
+  }
+
+  function usageReadSortKey(bucket) {
+    // Read-side magnitude sorts numerically; unknown counts stay last,
+    // never as zero (same rule as the slash renderer's _read_sort_key).
+    for (const key of ["read_tokens", "known_only_read_tokens"]) {
+      const value = bucket[key];
+      if (typeof value === "number" && Number.isSafeInteger(value)) return value;
+    }
+    return -1;
+  }
+
+  function cacheHitLabel(row, bridgeProviders, t) {
+    // Same invariant as the slash renderer's _cache_hit_text: a
+    // host-declared bridge row never claims a measured share; a zero or
+    // absent cache bucket cannot distinguish "no cache used" from "no cache
+    // accounting" and renders unknown, never 0%; a positive mass rounding
+    // below one renders <1%, never 0%.
+    const provider = String(row.provider || "").trim().toLowerCase();
+    if (bridgeProviders.indexOf(provider) >= 0) return t("usageCacheEstimate");
+    const read = row.read_tokens;
+    const cacheRead = row.cache_read_tokens;
+    const readOk = typeof read === "number" && Number.isSafeInteger(read) && read > 0;
+    const cacheOk = typeof cacheRead === "number" && Number.isSafeInteger(cacheRead) && cacheRead > 0;
+    if (!readOk || !cacheOk) return t("usageCacheUnknown");
+    const share = Math.round(cacheRead * 100 / read);
+    return share === 0 ? t("usageCacheBelowOne") : share + "%";
+  }
+
+  function UsageTable(props) {
+    const style = { "--hkc-usage-tracks": props.columns.map(function () { return "minmax(0, 1fr)"; }).join(" ") };
+    return h("div", { className: "hkc-usage-table", role: "table" },
+      h("div", { className: "hkc-usage-row hkc-usage-head", role: "row", style: style },
+        props.columns.map(function (column) {
+          return h("span", { role: "columnheader", key: column.id }, column.label);
+        })),
+      props.rows.map(function (row, index) {
+        return h("div", { className: "hkc-usage-row", role: "row", key: String(row.key === undefined ? index : row.key), style: style },
+          props.columns.map(function (column) {
+            return h("span", {
+              role: "cell",
+              key: column.id,
+              className: "hkc-usage-cell" + (column.numeric ? " hkc-usage-numeric" : ""),
+            }, column.cell(row));
+          }));
+      }));
+  }
+
+  function UsageReport(props) {
+    const t = props.t;
+    const envelope = props.envelope;
+    if (!envelope) {
+      return h("section", { className: "hkc-card hkc-load-state", "aria-live": "polite" },
+        props.loading
+          ? h("p", null, t("loading"))
+          : h(React.Fragment, null,
+              h("p", { className: "hkc-error" }, t("usageLoadFailed")),
+              h("button", { type: "button", onClick: props.onRetry }, t("retryUsage"))));
+    }
+    if (!envelope.report) {
+      return h("section", { className: "hkc-card" },
+        h("p", { className: "hkc-error", role: "alert" }, t("usageUnavailableTitle")),
+        envelope.error
+          ? h(TechnicalDetails, { error: { message: String(envelope.error) }, label: t("technicalDetails") })
+          : null,
+        h("p", null, h("button", { type: "button", onClick: props.onRetry }, t("retryUsage"))));
+    }
+    const report = envelope.report;
+    const overall = report.overall || {};
+    const bridge = Array.isArray(envelope.bridge_providers) ? envelope.bridge_providers : [];
+    const unobserved = t("usageUnobservedValue");
+    const read = overall.known_only_read_tokens;
+    const write = overall.known_only_output_tokens;
+    const processed = typeof read === "number" && typeof write === "number" ? read + write : null;
+    const windowLabel = envelope.watermark && envelope.watermark.set_at
+      ? t("usageWindowSince", { when: envelope.watermark.set_at })
+      : t("usageWindowFull");
+    const entries = function (source, keys) {
+      return Object.keys(source || {}).map(function (key) {
+        const bucket = source[key] || {};
+        return Object.assign({ key: key }, bucket, keys && keys(bucket));
+      }).sort(function (a, b) { return usageReadSortKey(b) - usageReadSortKey(a); });
+    };
+    const profiles = entries(overall.by_profile).map(function (row) {
+      return Object.assign({ name: row.key }, row);
+    });
+    const models = entries(overall.by_model).map(function (row) {
+      const name = row.provider && row.model && row.provider !== "unknown"
+        ? row.provider + " · " + row.model
+        : String(row.model || row.key);
+      return Object.assign({ name: name }, row);
+    });
+    const boards = entries(report.boards).map(function (row) {
+      return Object.assign({ name: row.key }, row);
+    });
+    const missing = overall.missing_reasons || {};
+    const reasonLines = Object.keys(missing).map(function (reason) {
+      return h("p", { className: "hkc-helper", key: reason }, t("usageReasonPrefix", { reason: reason, count: missing[reason] }));
+    });
+    return h(React.Fragment, null,
+      h("section", { className: "hkc-card hkc-usage-headline" },
+        h("h3", { className: "hkc-card-title" }, t("usageProcessedLabel")),
+        h("p", { className: "hkc-helper" }, windowLabel),
+        h("p", { className: "hkc-usage-total" }, tokenText(processed, unobserved)),
+        h("p", { className: "hkc-helper" },
+          t("usageReadLabel") + " " + tokenText(read, unobserved)
+          + " · " + t("usageWriteLabel") + " " + tokenText(write, unobserved)),
+        h("p", { className: "hkc-helper" },
+          t("usageRunsLabel") + " " + tokenText(overall.runs, unobserved)
+          + " · " + t("usageObservedLabel") + " " + tokenText(overall.known_runs, unobserved)
+          + " · " + t("usageUnobservedLabel") + " " + tokenText(overall.unknown_runs, unobserved))),
+      overall.coverage === "partial"
+        ? h("div", { className: "hkc-warning", role: "alert" },
+            h("p", null, t("usagePartialTitle")),
+            reasonLines.length ? h("div", null, reasonLines) : null)
+        : null,
+      h("section", { className: "hkc-section" },
+        h("h2", null, t("usageByProfileSection")),
+        h("div", { className: "hkc-card" }, profiles.length ? h(UsageTable, {
+          rows: profiles,
+          columns: [
+            { id: "profile", label: t("usageProfileColumn"), cell: function (r) { return r.name; } },
+            { id: "read", label: t("usageReadColumn"), numeric: true, cell: function (r) { return tokenText(r.read_tokens, unobserved); } },
+            { id: "write", label: t("usageWriteColumn"), numeric: true, cell: function (r) { return tokenText(r.write_tokens, unobserved); } },
+            { id: "runs", label: t("usageRunsColumn"), numeric: true, cell: function (r) { return tokenText(r.runs, unobserved); } },
+          ],
+        }) : h("p", { className: "hkc-helper" }, t("usageNoProfiles")))),
+      h("section", { className: "hkc-section" },
+        h("h2", null, t("usageByModelSection")),
+        h("div", { className: "hkc-card" }, models.length ? h(UsageTable, {
+          rows: models,
+          columns: [
+            { id: "model", label: t("usageModelColumn"), cell: function (r) { return r.name; } },
+            { id: "read", label: t("usageReadColumn"), numeric: true, cell: function (r) { return tokenText(r.read_tokens, unobserved); } },
+            { id: "write", label: t("usageWriteColumn"), numeric: true, cell: function (r) { return tokenText(r.write_tokens, unobserved); } },
+            { id: "cache", label: t("usageCacheColumn"), numeric: true, cell: function (r) { return cacheHitLabel(r, bridge, t); } },
+            { id: "obs", label: t("usageObservedColumn"), numeric: true, cell: function (r) { return tokenText(r.known_observations, unobserved) + " / " + tokenText(r.observations, unobserved); } },
+          ],
+        }) : h("p", { className: "hkc-helper" }, t("usageNoModels")))),
+      h("section", { className: "hkc-section" },
+        h("h2", null, t("usageByBoardSection")),
+        h("div", { className: "hkc-card" }, boards.length ? h(UsageTable, {
+          rows: boards,
+          columns: [
+            { id: "board", label: t("usageBoardColumn"), cell: function (r) { return r.name; } },
+            { id: "read", label: t("usageReadColumn"), numeric: true, cell: function (r) { return tokenText(r.known_only_read_tokens, unobserved); } },
+            { id: "write", label: t("usageWriteColumn"), numeric: true, cell: function (r) { return tokenText(r.known_only_output_tokens, unobserved); } },
+            { id: "runs", label: t("usageObservedColumn"), numeric: true, cell: function (r) { return tokenText(r.known_runs, unobserved) + " / " + tokenText(r.runs, unobserved); } },
+          ],
+        }) : h("p", { className: "hkc-helper" }, t("usageNoBoards")))));
   }
 
   function settingLabel(key) {
@@ -795,6 +1086,10 @@
     const [busyKeys, setBusyKeys] = hooks.useState({});
     const [rowErrors, setRowErrors] = hooks.useState({});
     const [rowNotes, setRowNotes] = hooks.useState({});
+    const [view, setView] = hooks.useState("capacity");
+    const [usageEnvelope, setUsageEnvelope] = hooks.useState(null);
+    const [usageError, setUsageError] = hooks.useState(null);
+    const [usageLoading, setUsageLoading] = hooks.useState(false);
 
     const t = function (key, values) { return text(locale, key, values); };
 
@@ -811,6 +1106,24 @@
     }, []);
 
     hooks.useEffect(function () { load(); }, [load]);
+
+    const loadUsage = hooks.useCallback(function () {
+      setUsageLoading(true);
+      return SDK.fetchJSON(API + "/usage").then(function (payload) {
+        setUsageEnvelope(payload);
+        setUsageError(null);
+      }).catch(function (error) {
+        setUsageError(describeError(error, "load"));
+      }).finally(function () {
+        setUsageLoading(false);
+      });
+    }, []);
+
+    // The usage engine scans every board DB and profile state DB; it loads
+    // on first use of the tab, never alongside the capacity view.
+    hooks.useEffect(function () {
+      if (view === "usage" && usageEnvelope === null && !usageLoading && !usageError) loadUsage();
+    }, [view, usageEnvelope, usageLoading, usageError, loadUsage]);
 
     const chooseLocale = function (nextLocale) {
       const safeLocale = normalizeLocale(nextLocale);
@@ -971,6 +1284,21 @@
         h("div", { className: "hkc-title-block" },
           h("h1", null, t("pageTitle")),
           h("p", { className: "hkc-helper" }, t("subtitle"))),
+        h("div", { className: "hkc-tabs", role: "tablist", "aria-label": t("pageTitle") },
+          h("button", {
+            type: "button",
+            role: "tab",
+            "aria-selected": view === "capacity",
+            className: "hkc-tab" + (view === "capacity" ? " hkc-tab-active" : ""),
+            onClick: function () { setView("capacity"); },
+          }, t("capacityTab")),
+          h("button", {
+            type: "button",
+            role: "tab",
+            "aria-selected": view === "usage",
+            className: "hkc-tab" + (view === "usage" ? " hkc-tab-active" : ""),
+            onClick: function () { setView("usage"); },
+          }, t("usageTab"))),
         h("div", { className: "hkc-header-actions" },
           h("label", { className: "hkc-language-field", htmlFor: "hkc-language" },
             h("span", null, t("language")),
@@ -988,10 +1316,15 @@
             "aria-label": t("retryLoad"),
           }, loading ? t("refreshing") : t("refresh")))),
       localeFeedback ? h("p", { className: "hkc-helper hkc-locale-feedback", role: "status", "aria-live": "polite" }, t(localeFeedback)) : null,
-      loadError && data ? h("div", { className: "hkc-warning", role: "alert" },
+      view === "usage"
+        ? h(UsageReport, { t: t, envelope: usageEnvelope, loading: usageLoading, onRetry: loadUsage })
+        : null,
+      view === "capacity" && loadError && data ? h("div", { className: "hkc-warning", role: "alert" },
         h("p", null, t("staleRefresh")),
         h(TechnicalDetails, { error: loadError, label: t("technicalDetails") })) : null,
-      !data
+      view !== "capacity"
+        ? null
+        : !data
         ? h("section", { className: "hkc-card hkc-load-state", "aria-live": "polite" },
             loading
               ? h("p", null, t("loading"))

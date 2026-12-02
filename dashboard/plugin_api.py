@@ -749,6 +749,96 @@ def get_limits() -> dict[str, Any]:
 
 
 # ---------------------------------------------------------------------------
+# GET /usage — read-only token usage report (same engine as /kanban-usage)
+# ---------------------------------------------------------------------------
+
+#: The plugin's single usage engine. The dashboard is a third consumer of
+#: ``local_usage.summarise`` (after the slash command and the tool); it never
+#: re-implements aggregation and never writes watermark state.
+_USAGE_FILE = Path(__file__).resolve().parent.parent / "local_usage.py"
+_USAGE_MODULE = "hermes_kanban_capacity_local_usage"
+
+
+def _load_usage():
+    cached = sys.modules.get(_USAGE_MODULE)
+    if cached is not None:
+        return cached
+    spec = importlib.util.spec_from_file_location(_USAGE_MODULE, _USAGE_FILE)
+    if spec is None or spec.loader is None:
+        raise RuntimeError("usage engine module unavailable")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def _aggregation_home(home: Path) -> Path:
+    # Boards live at the home root, so a profile-scoped dashboard process
+    # aggregates the parent home — the same rule commands.aggregation_home
+    # applies to the slash command and the tool.
+    if home.parent.name == "profiles":
+        return home.parent.parent
+    return home
+
+
+def _watermark(home: Path) -> dict[str, Any]:
+    # Same storage key the /kanban-usage slash command reads and writes
+    # (named after the retired pre-merge plugin ID; the literal is data
+    # identity, not a stale name). A missing or corrupt file yields a
+    # full-history read, never a silent partial guess.
+    path = home / "plugin-data" / "kanban-usage" / "usage-baseline.json"
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {"since": None, "set_at": None}
+    if not isinstance(data, dict):
+        return {"since": None, "set_at": None}
+    since = data.get("since")
+    set_at = data.get("set_at")
+    return {
+        "since": since if isinstance(since, int) and not isinstance(since, bool) and since > 0 else None,
+        "set_at": set_at if isinstance(set_at, str) else None,
+    }
+
+
+def _bridge_providers(cfg: Mapping[str, Any]) -> list[str]:
+    # The host-declared bridge-provider set the slash renderer receives via
+    # ctx.get_config; the dashboard reads the same settings surface from the
+    # runtime config. Malformed or absent settings yield an empty list: no
+    # model row is treated as a bridge estimate unless the host declared it.
+    settings: Mapping[str, Any] = {}
+    entries = cfg.get("plugins")
+    if isinstance(entries, Mapping):
+        plugin_entries = entries.get("entries")
+        if isinstance(plugin_entries, Mapping):
+            own = plugin_entries.get("hermes-kanban-capacity")
+            if isinstance(own, Mapping) and isinstance(own.get("settings"), Mapping):
+                settings = own["settings"]
+    raw = settings.get("bridge_providers")
+    if not isinstance(raw, (list, tuple)):
+        return []
+    return sorted({str(v).strip().lower() for v in raw if isinstance(v, str) and str(v).strip()})
+
+
+@router.get("/usage")
+def get_usage() -> dict[str, Any]:
+    home = _dashboard_home()
+    watermark = _watermark(home)
+    bridge = _bridge_providers(_runtime_config())
+    try:
+        usage = _load_usage()
+        report = usage.summarise(_aggregation_home(home), None, watermark["since"], None)
+    except Exception as exc:  # read fail-open: a report is never fabricated or zeroed
+        return {
+            "watermark": watermark,
+            "bridge_providers": bridge,
+            "report": None,
+            "error": f"{type(exc).__name__}: {exc}"[:300],
+        }
+    return {"watermark": watermark, "bridge_providers": bridge, "report": report, "error": None}
+
+
+# ---------------------------------------------------------------------------
 # PATCH /limits — canonical writer, strict whitelist, fail-closed
 # ---------------------------------------------------------------------------
 
