@@ -841,3 +841,113 @@ def test_get_usage_is_read_only(limits_home):
     before = (baseline.read_bytes(), _config_sha(limits_home))
     _make_client().get(PREFIX + "/usage")
     assert (baseline.read_bytes(), _config_sha(limits_home)) == before
+
+
+def test_canonical_write_uses_public_save_config_and_deep_merges_kanban(limits_home, monkeypatch):
+    """Writes use public save_config(..., merge_existing=True) and never private helpers."""
+    import yaml
+    from hermes_cli import config as hconfig
+
+    source = PLUGIN_API_PATH.read_text(encoding="utf-8")
+    assert "_set_nested" not in source
+    assert "_write_user_config" not in source
+
+    calls = []
+    real_save_config = hconfig.save_config
+
+    def spy_save_config(cfg, **kwargs):
+        calls.append((cfg, kwargs))
+        return real_save_config(cfg, **kwargs)
+
+    monkeypatch.setattr(hconfig, "save_config", spy_save_config)
+
+    # Remove failure_limit from raw YAML to verify default-equal writes also persist.
+    cfg_path = limits_home / "config.yaml"
+    cfg_path.write_text(
+        cfg_path.read_text(encoding="utf-8").replace("  failure_limit: 3\n", ""),
+        encoding="utf-8",
+    )
+
+    client = _make_client()
+    r1 = client.patch(PREFIX + "/limits", json={"key": "kanban.max_spawn", "value": 4})
+    assert r1.status_code == 200
+    r2 = client.patch(
+        PREFIX + "/limits",
+        json={"key": "kanban.worker_resources.cloud-parallel-llm.capacity", "value": 9},
+    )
+    assert r2.status_code == 200
+    r3 = client.patch(PREFIX + "/limits", json={"key": "kanban.failure_limit", "value": 2})
+    assert r3.status_code == 200
+
+    assert calls[0][0] == {"kanban": {"max_spawn": 4}}
+    assert calls[0][1]["merge_existing"] is True
+    assert calls[1][0] == {"kanban": {"worker_resources": {"cloud-parallel-llm": {"capacity": 9}}}}
+    assert calls[1][1]["merge_existing"] is True
+    assert calls[2][0] == {"kanban": {"failure_limit": 2}}
+    assert calls[2][1]["merge_existing"] is True
+
+    doc = yaml.safe_load(cfg_path.read_text(encoding="utf-8"))
+    assert doc["kanban"]["max_in_progress"] == 16
+    assert doc["kanban"]["max_in_progress_per_profile"] == 8
+    assert doc["kanban"]["max_spawn"] == 4
+    assert doc["kanban"]["failure_limit"] == 2
+    assert doc["kanban"]["worker_resources"]["local-serial-llm"]["capacity"] == 5
+    assert doc["kanban"]["worker_resources"]["cloud-parallel-llm"]["capacity"] == 9
+    assert doc["kanban"]["worker_resources"]["cloud-parallel-llm"]["backend"] == "cloud"
+    assert doc["tools"] == {"sentinel": {"keep": "exact-value-42"}}
+    assert doc["custom_providers"] == [{"name": "keep-me"}]
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="requires /proc (Linux)")
+def test_process_hermes_home_matches_marker_roots_without_proc_environ(tmp_path, monkeypatch):
+    """_process_hermes_home never reads /proc/<pid>/environ; it matches known homes
+    from _marker_roots and fails closed when unmatched or ambiguous."""
+    source = PLUGIN_API_PATH.read_text(encoding="utf-8")
+    assert "/environ" not in source
+
+    real_read_bytes = Path.read_bytes
+
+    def forbid_proc_environ(self):
+        if str(self).startswith("/proc/") and str(self).endswith("/environ"):
+            raise AssertionError(f"forbidden /proc environ read: {self}")
+        return real_read_bytes(self)
+
+    monkeypatch.setattr(Path, "read_bytes", forbid_proc_environ)
+
+    home = tmp_path / "hermes-home"
+    home.mkdir()
+    profile_home = home / "profiles" / "worker-a"
+    profile_home.mkdir(parents=True)
+    monkeypatch.setenv("HERMES_HOME", str(home))
+
+    api = _load_plugin_api()
+    pid = os.getpid()
+    ticks = _own_ticks()
+
+    # No matching identity record or marker -> fail closed (None -> restart_required).
+    assert api._process_hermes_home(pid) is None
+
+    # Main home matches via gateway.pid (pid + starttime).
+    (home / "gateway.pid").write_text(
+        json.dumps({"pid": pid, "start_time": ticks, "hermes_home": str(home)}),
+        encoding="utf-8",
+    )
+    assert api._process_hermes_home(pid) == home
+
+    # Stale/mismatched start_time (PID reuse) fails closed.
+    (home / "gateway.pid").write_text(
+        json.dumps({"pid": pid, "start_time": ticks + 999, "hermes_home": str(home)}),
+        encoding="utf-8",
+    )
+    assert api._process_hermes_home(pid) is None
+
+    # Profile home matches via live marker under _marker_roots.
+    _write_marker(profile_home, "gw.json", pid=pid, start=ticks, profile="worker-a")
+    assert api._process_hermes_home(pid) == profile_home
+
+    # Ambiguous match (both main home and profile home claim same (pid, ticks)) -> None.
+    (home / "gateway.pid").write_text(
+        json.dumps({"pid": pid, "start_time": ticks, "hermes_home": str(home)}),
+        encoding="utf-8",
+    )
+    assert api._process_hermes_home(pid) is None
