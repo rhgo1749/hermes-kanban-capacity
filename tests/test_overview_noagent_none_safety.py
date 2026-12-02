@@ -1,7 +1,8 @@
-"""The registered no-agent /kanban-usage renderer must survive v3 None buckets.
+"""The registered no-agent /kanban-usage renderer must survive None buckets.
 
-The kanban-usage local-usage engine (kanban-usage-read-v2) emits
-``total_tokens: None`` for unobserved profile/model buckets. The
+The kanban-usage local-usage engine (kanban-usage-read-v3) emits
+``total_tokens``/``read_tokens``/``write_tokens`` as ``None`` for unobserved
+profile/model buckets. The
 /kanban-usage gateway plugin command sorts these buckets, so a None-vs-int
 comparison crash would silently degrade the no-agent command into a model
 turn (2026-10-19 incident). This test pins the contract.
@@ -29,13 +30,16 @@ def v3_shape() -> dict:
             "runs": 4, "known_runs": 2, "unknown_runs": 2, "coverage": "partial",
             "known_only_total_tokens": 100,
             "known_only_input_tokens": 90, "known_only_output_tokens": 10,
+            "known_only_read_tokens": 130, "known_only_cache_read_tokens": 40,
             "by_profile": {
-                "kanban-main": {"runs": 2, "total_tokens": 100},
-                "unknown": {"runs": 2, "total_tokens": None},
+                "kanban-main": {"runs": 2, "total_tokens": 100, "read_tokens": 130, "write_tokens": 10},
+                "unknown": {"runs": 2, "total_tokens": None, "read_tokens": None, "write_tokens": None},
             },
             "by_model": {
-                "strata/qwen": {"observations": 2, "total_tokens": 100},
-                "unknown/gemini": {"observations": 2, "total_tokens": None},
+                "strata/qwen": {"observations": 2, "total_tokens": 100, "read_tokens": 130,
+                                 "write_tokens": 10, "cache_read_tokens": 40},
+                "unknown/gemini": {"observations": 2, "total_tokens": None, "read_tokens": None,
+                                    "write_tokens": None, "cache_read_tokens": None},
             },
             "missing_reasons": {"worker_session_id_missing": 2},
         },
