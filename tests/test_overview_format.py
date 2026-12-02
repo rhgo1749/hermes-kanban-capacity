@@ -23,12 +23,18 @@ def fixture():
             "runs": 3, "known_runs": 2, "unknown_runs": 1, "coverage": "partial",
             "known_only_total_tokens": 1234567,
             "known_only_input_tokens": 1200000, "known_only_output_tokens": 34567,
-            "by_profile": {"kanban-developer": {"runs": 2, "total_tokens": 1234567}},
-            "by_model": {"strata/qwen3.8-flash-next-strata-iq3-s": {"observations": 4, "total_tokens": 1234567}},
+            "known_only_read_tokens": 9200000, "known_only_cache_read_tokens": 8000000,
+            "by_profile": {"kanban-developer": {"runs": 2, "total_tokens": 1234567,
+                                                "read_tokens": 9200000, "write_tokens": 34567}},
+            "by_model": {"strata/qwen3.8-flash-next-strata-iq3-s": {
+                "observations": 4, "total_tokens": 1234567,
+                "read_tokens": 9200000, "write_tokens": 34567,
+                "cache_read_tokens": 8000000}},
             "missing_reasons": {"worker_session_id_missing": 1},
         },
         "boards": {
-            "active": {"runs": 3, "known_runs": 2, "known_only_total_tokens": 1234567},
+            "active": {"runs": 3, "known_runs": 2, "known_only_total_tokens": 1234567,
+                       "known_only_read_tokens": 9200000, "known_only_output_tokens": 34567},
             "unknown": {"runs": 1, "known_runs": 0, "known_only_total_tokens": None},
             "empty": {"runs": 0, "known_runs": 0, "known_only_total_tokens": None},
         },
@@ -45,9 +51,23 @@ class OverviewFormatTests(unittest.TestCase):
 
     def test_exact_numbers_and_observation_semantics(self):
         text = m._render_overview(fixture(), None)
-        self.assertIn("Confirmed tokens 1,234,567", text)
+        self.assertIn("Processed tokens 9,234,567", text)
+        self.assertIn("read 9,200,000 · write 34,567", text)
         self.assertIn("4 observations", text)
         self.assertIn("observations may differ from run counts", text)
+
+    def test_measured_cache_split_renders_as_percentage(self):
+        text = m._render_overview(fixture(), None)
+        self.assertIn("cache hit 87%", text)
+
+    def test_zero_cache_bucket_is_unknown_not_zero_percent(self):
+        # A zero cache counter cannot distinguish "no cache used" from
+        # "no cache accounting"; it must never render as a measured 0%.
+        data = fixture()
+        data["overall"]["by_model"]["strata/qwen3.8-flash-next-strata-iq3-s"]["cache_read_tokens"] = 0
+        text = m._render_overview(data, None)
+        self.assertIn("cache hit unknown", text)
+        self.assertNotIn("cache hit 0%", text)
 
     def test_host_declared_bridge_model_row_is_marked_as_estimate(self):
         # Bridge-provider usage rows are adapter-local estimates routed through
@@ -55,13 +75,16 @@ class OverviewFormatTests(unittest.TestCase):
         # bridge_providers setting renders with the (estimate) marker while
         # undeclared provider rows stay unmarked. The plugin names no
         # third-party adapter itself — the fixture name is arbitrary data.
+        # A nonzero cache counter on a bridge row is legacy residue, never a
+        # measured split, so the cache hit must still read as unknown.
         data = fixture()
         data["overall"]["by_model"]["mux-bridge/gemini-4-hydrogen-xhigh"] = {
             "observations": 2, "total_tokens": 500000,
+            "read_tokens": 450000, "write_tokens": 50000, "cache_read_tokens": 300000,
         }
         text = m._render_overview(data, None, frozenset({"mux-bridge"}))
-        self.assertIn("500,000 tokens (estimate) · 2 observations", text)
-        self.assertIn("1,234,567 tokens · 4 observations", text)
+        self.assertIn("read 450,000 · write 50,000 · cache hit unknown (estimate) · 2 observations", text)
+        self.assertIn("cache hit 87%", text)
         self.assertEqual(text.count("(estimate)"), 1)
 
     def test_removed_bridge_bucket_fields_are_never_rendered(self):
@@ -72,7 +95,7 @@ class OverviewFormatTests(unittest.TestCase):
         self.assertNotIn("999,999,999", text)
         self.assertNotIn("999999999", text)
         self.assertNotIn("555", text)
-        self.assertIn("Confirmed tokens 1,234,567", text)
+        self.assertIn("Processed tokens 9,234,567", text)
 
     def test_warning_precedes_detail_even_without_reasons(self):
         data = fixture()
@@ -82,7 +105,7 @@ class OverviewFormatTests(unittest.TestCase):
 
     def test_unknown_is_not_zero_and_empty_boards_separate(self):
         text = m._render_overview(fixture(), None)
-        self.assertIn("unobserved tokens · observed 0 / runs 1", text)
+        self.assertIn("read unobserved · write unobserved · observed 0 / runs 1", text)
         self.assertIn("No runs: empty", text)
         self.assertIn("worker session id missing 1", text)
 
@@ -114,7 +137,7 @@ class OverviewFormatTests(unittest.TestCase):
         data = fixture()
         data["overall"]["by_model"] = {f"p/model-{i}": {"observations": 1, "total_tokens": i} for i in range(12)}
         text = m._render_overview(data, None)
-        self.assertIn("top 10 by tokens", text)
+        self.assertIn("top 10 by read tokens", text)
         self.assertIn("plus 2 more models omitted", text)
         self.assertEqual(text.count("→ **model-"), 10)
 
@@ -166,7 +189,7 @@ class OverviewFormatTests(unittest.TestCase):
              patch.object(m.time, "time", return_value=1791777600):
             reply = m.handle_overview("--reset", summarise=summarise)
             self.assertIn("Aggregation watermark reset", reply)
-            self.assertIn("Confirmed tokens 1,234,567", reply)
+            self.assertIn("Processed tokens 9,234,567", reply)
             watermark = Path(tmp) / "plugin-data" / "kanban-usage" / "usage-baseline.json"
             self.assertEqual(json.loads(watermark.read_text(encoding="utf-8"))["since"], 1791777600)
             m.handle_overview("", summarise=summarise)

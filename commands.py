@@ -142,10 +142,34 @@ def _label(value: str) -> str:
     return value.replace("`", "\\`").replace("\n", " ").replace("\r", " ")
 
 
-def _token_sort_key(item: tuple[str, dict]) -> int:
-    """Known token counts sort numerically; unknown counts stay last, never as zero."""
-    value = item[1].get("total_tokens")
-    return value if isinstance(value, int) else -1
+def _read_sort_key(item: tuple[str, dict]) -> int:
+    """Read-side token counts sort numerically; unknown counts stay last, never as zero."""
+    for key in ("read_tokens", "known_only_read_tokens"):
+        value = item[1].get(key)
+        if isinstance(value, int):
+            return value
+    total = item[1].get("total_tokens")
+    if total is None:
+        total = item[1].get("known_only_total_tokens")
+    return total if isinstance(total, int) else -1
+
+
+def _cache_hit_text(bucket: dict, is_bridge: bool) -> str:
+    """Cache-hit share is claimable only from provider-reported cache buckets.
+
+    A bridge row's cache counter is legacy residue or absent, never a
+    measured split; a zero bucket cannot distinguish "no cache used" from
+    "no cache accounting". Both render as unknown — a measured 0% claim
+    would be unsupported (unknown is never zero).
+    """
+    if is_bridge:
+        return "cache hit unknown"
+    read = bucket.get("read_tokens")
+    cache_read = bucket.get("cache_read_tokens")
+    if (not isinstance(read, int) or read <= 0
+            or not isinstance(cache_read, int) or cache_read <= 0):
+        return "cache hit unknown"
+    return f"cache hit {round(cache_read * 100 / read)}%"
 
 
 def _render_overview(data: dict, board: str | None,
@@ -158,10 +182,12 @@ def _render_overview(data: dict, board: str | None,
     period = ("since " + datetime.fromtimestamp(since).strftime("%m-%d %H:%M")
               if isinstance(since, int) and since > 0 else "full history")
     scope = f"board {_label(board)}" if board else "all boards"
+    read = overall.get("known_only_read_tokens")
+    write = overall.get("known_only_output_tokens")
+    processed = read + write if isinstance(read, int) and isinstance(write, int) else None
     lines = ["**📊 Kanban token usage**", f"{scope} · {period}", f"queried {stamp}", "",
-             f"**Confirmed tokens {_exact_tokens(overall.get('known_only_total_tokens'))}**",
-             f"input {_exact_tokens(overall.get('known_only_input_tokens'))} · "
-             f"output {_exact_tokens(overall.get('known_only_output_tokens'))}"]
+             f"**Processed tokens {_exact_tokens(processed)}**",
+             f"read {_exact_tokens(read)} · write {_exact_tokens(write)}"]
     runs = overall.get("runs", 0) or 0
     known = overall.get("known_runs", 0) or 0
     unknown = overall.get("unknown_runs", 0) or 0
@@ -176,16 +202,17 @@ def _render_overview(data: dict, board: str | None,
 
     by_profile = overall.get("by_profile") or {}
     if by_profile:
-        lines += ["", "**👤 By profile · ranked by confirmed tokens**"]
-        for name, bucket in sorted(by_profile.items(), key=_token_sort_key, reverse=True):
+        lines += ["", "**👤 By profile · ranked by read tokens**"]
+        for name, bucket in sorted(by_profile.items(), key=_read_sort_key, reverse=True):
             lines += [f"→ **{_label(name)}**",
-                      f"   {_exact_tokens(bucket.get('total_tokens'))} tokens · "
+                      f"   read {_exact_tokens(bucket.get('read_tokens'))} · "
+                      f"write {_exact_tokens(bucket.get('write_tokens'))} · "
                       f"runs {bucket.get('runs', 0):,}"]
 
     by_model = overall.get("by_model") or {}
     if by_model:
-        ranked = sorted(by_model.items(), key=_token_sort_key, reverse=True)
-        lines += ["", f"**🤖 By model · top {min(10, len(ranked))} by tokens**",
+        ranked = sorted(by_model.items(), key=_read_sort_key, reverse=True)
+        lines += ["", f"**🤖 By model · top {min(10, len(ranked))} by read tokens**",
                   "observations may differ from run counts"]
         for name, bucket in ranked[:10]:
             provider, sep, model = name.partition("/")
@@ -194,25 +221,32 @@ def _render_overview(data: dict, board: str | None,
             # measured splits, so the row must never read as a measured count.
             # Which providers are bridges is a host declaration
             # (``bridge_providers`` plugin setting), never a built-in name.
-            estimate_text = " (estimate)" if provider.strip().lower() in bridge_providers else ""
+            is_bridge = provider.strip().lower() in bridge_providers
+            estimate_text = " (estimate)" if is_bridge else ""
             lines += [f"→ **{_label(model if sep else name)}**",
                       f"   {_label(provider) + ' · ' if sep else ''}"
-                      f"{_exact_tokens(bucket.get('total_tokens'))} tokens{estimate_text} · "
+                      f"read {_exact_tokens(bucket.get('read_tokens'))} · "
+                      f"write {_exact_tokens(bucket.get('write_tokens'))} · "
+                      f"{_cache_hit_text(bucket, is_bridge)}{estimate_text} · "
                       f"{bucket.get('observations', 0):,} observations"]
         if len(ranked) > 10:
             lines.append(f"plus {len(ranked) - 10} more models omitted from this list")
+        lines += ["read = full context consumed per model call, cache included · "
+                  "cache hit = cache_read/read; 'unknown' when the provider reports "
+                  "no cache split or the row is a bridge estimate"]
 
     boards = data.get("boards") or {}
     if len(boards) > 1:
-        lines += ["", "**📋 By board · ranked by confirmed tokens**"]
+        lines += ["", "**📋 By board · ranked by read tokens**"]
         inactive = []
-        for slug in sorted(boards, key=lambda s: boards[s].get("known_only_total_tokens") or 0, reverse=True):
+        for slug in sorted(boards, key=lambda s: _read_sort_key((s, boards[s])), reverse=True):
             bucket = boards[slug]
             if bucket.get("runs") == 0:
                 inactive.append(_label(slug))
                 continue
             lines += [f"→ **{_label(slug)}**",
-                      f"   {_exact_tokens(bucket.get('known_only_total_tokens'))} tokens · "
+                      f"   read {_exact_tokens(bucket.get('known_only_read_tokens'))} · "
+                      f"write {_exact_tokens(bucket.get('known_only_output_tokens'))} · "
                       f"observed {bucket.get('known_runs', 0):,} / runs {bucket.get('runs', 0):,}"]
         if inactive:
             lines += [f"No runs: {', '.join(inactive)}"]

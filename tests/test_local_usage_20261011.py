@@ -60,14 +60,15 @@ class UsageTests(unittest.TestCase):
         with patch.object(usage.time, "time", return_value=1793683000):
             report = usage.summarise(self.home)
         payload = json.dumps(report, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-        # Re-pinned at the ACP bucket separation (schema_id v2): substituting
-        # the prior schema_id string into this payload re-hashes to the
-        # previous baseline 38fda943a8a8ce3d6d3d6ee622125ba62ddb79203ff792171a9cbc08c9e5adb4,
-        # proving the rename is the only byte change for non-ACP reports
-        # (ACP tokens never entered a report without an ACP join).
+        # Re-pinned at the read/cache rollup fields (schema_id v3): the added
+        # read_tokens/write_tokens/cache fields are the only byte change, and
+        # they are derived from the same measured rows this fixture already
+        # counts (no provider-reported cache split, no ACP join). Prior pins:
+        # v2 a2820945b6fc914cabbefc8a6309d0d355560a128284c731bc7dee80d4bdcdfe
+        # (ACP bucket separation), v1 38fda943a8a8ce3d6d3d6ee622125ba62ddb79203ff792171a9cbc08c9e5adb4.
         self.assertEqual(
             hashlib.sha256(payload).hexdigest(),
-            "a2820945b6fc914cabbefc8a6309d0d355560a128284c731bc7dee80d4bdcdfe",
+            "0eae03e159357193bf322c3d43e4094e04434fc4effe5e214a2ceb9f6d961a22",
         )
 
     def test_known_only_and_coverage_and_duplicate_dedup(self):
@@ -299,7 +300,7 @@ class UsageTests(unittest.TestCase):
             c.execute("UPDATE task_runs SET started_at='   ', ended_at=10 WHERE id=4")
         results = usage.summarise(self.home, since=100)
         board = results["boards"]["ctrl-hangul"]
-        self.assertEqual(results["schema_id"], "kanban-usage-read-v2")
+        self.assertEqual(results["schema_id"], "kanban-usage-read-v3")
         self.assertEqual(results["usage_since"], 100)
         self.assertEqual(board["runs"], 2)
         self.assertEqual(board["known_runs"], 1)

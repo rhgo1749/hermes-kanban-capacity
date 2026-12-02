@@ -51,7 +51,7 @@ A direct gateway slash command that renders Kanban worker token usage straight f
 ```
 
 - **Watermark filtering, never deletion** — The watermark lives at `<HERMES_HOME>/plugin-data/kanban-usage/usage-baseline.json`, survives plugin upgrades and removals, and filters views without modifying Kanban history.
-- **Explicit coverage semantics** — Confirmed input/output tokens are grouped by profile, `provider/model`, and board. Runs without attributable tokens are labeled *unobserved* with explicit missingness reasons (such as `worker_session_id_missing`, `session_not_found`, or `duplicate_worker_session`) — unknown usage is never reported as zero.
+- **Explicit coverage semantics** — Processed tokens are grouped by profile, `provider/model`, and board as `read` (full context consumed per model call, cache included) and `write` (generated output) — the only magnitude comparable across providers that split cache differently. Model rows add a cache-hit share, rendered `unknown` whenever the provider reports no cache split or the row is a bridge estimate. Runs without attributable tokens are labeled *unobserved* with explicit missingness reasons (such as `worker_session_id_missing`, `session_not_found`, or `duplicate_worker_session`) — unknown usage is never reported as zero.
 
 Example output from a seeded two-board home:
 
@@ -60,23 +60,23 @@ Example output from a seeded two-board home:
 all boards · full history
 queried 11-29 11:00
 
-**Confirmed tokens 3,966,000**
-input 3,690,000 · output 276,000
+**Processed tokens 12,466,000**
+read 12,190,000 · write 276,000
 runs 7 · observed 6 · unobserved 1
 
 **⚠️ Partial aggregation: unobserved usage is not zero.**
 Unobserved reason: worker session id missing 1
 
-**👤 By profile · ranked by confirmed tokens**
+**👤 By profile · ranked by read tokens**
 → **kanban-main**
-   2,830,000 tokens · runs 3
+   read 8,830,000 · write 190,000 · runs 3
 → **scout**
-   661,000 tokens · runs 1
+   read 3,360,000 · write 86,000 · runs 1
 ```
 
 ### 4. `kanban_usage_summary` Tool & `usage-report` Skill
 
-Exposes the same in-process, bounded read-only usage engine (`local_usage.py`, schema `kanban-usage-read-v2`) to agent sessions:
+Exposes the same in-process, bounded read-only usage engine (`local_usage.py`, schema `kanban-usage-read-v3`) to agent sessions:
 
 - Requires `read_only: true` and supports optional `board`, `since`, and `until` (`YYYY-MM-DD` or epoch seconds) filters without ever moving the `/kanban-usage` watermark.
 - Enforces strict read caps (boards, runs per board, payload size) and fails visibly rather than returning silent partial totals.

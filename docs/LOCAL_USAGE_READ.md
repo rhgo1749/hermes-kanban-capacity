@@ -14,9 +14,13 @@ The engine uses SQLite `mode=ro` and `PRAGMA query_only=ON`; scans
 non-archived Kanban boards (root `kanban.db` plus `kanban/boards/*/kanban.db`);
 and joins each task run's `metadata.worker_session_id` to the matching profile
 `state.db` (`sessions`, `session_model_usage`). It emits the
-`kanban-usage-read-v2` report. It reports per-board, per-profile and
-provider/model known-only input/output totals with `measured`, `estimated`, or
-`unavailable` status, plus coverage and distinct missingness reasons.
+`kanban-usage-read-v3` report. It reports per-board, per-profile and
+provider/model known-only input/output totals plus cache-read/cache-write
+totals and read/write rollups (`read_tokens` = input + cache_read +
+cache_write — the full context consumed per model call, the only cross-provider
+comparable magnitude), with `measured`, `estimated`, or `unavailable` status,
+plus coverage and distinct missingness reasons. A zero or absent cache bucket
+is not a measured 0% cache hit: consumers must render it as unknown.
 
 Token provenance from `state.db` columns is column-only: a complete
 input/output pair with at least one positive count is measured; a complete

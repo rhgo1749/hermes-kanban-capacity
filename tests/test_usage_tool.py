@@ -95,12 +95,12 @@ def _fixture_home(path: Path) -> Path:
             );
         """)
         db.executemany("INSERT INTO sessions VALUES (?,?,?,?,?,?,?,?)", [
-            ("session-a", "model-A", "provider", 10, 5, 0, 0, 0),
+            ("session-a", "model-A", "provider", 10, 5, 40, 0, 0),
             ("session-acp", "gemini-pro-agent", "bridge-acp", 0, 0, 0, 0, 0),
             ("session-unattributed-zero", "gemini-3.8-flash-high", None, 0, 0, 0, 0, 0),
         ])
         db.executemany("INSERT INTO session_model_usage VALUES (?,?,?,?,?,?,?,?)", [
-            ("session-a", "model-A", "provider", 10, 5, 0, 0, 0),
+            ("session-a", "model-A", "provider", 10, 5, 40, 0, 0),
             ("session-acp", "gemini-pro-agent", "bridge-acp", 0, 0, 0, 0, 0),
             ("session-unattributed-zero", "gemini-3.8-flash-high", None, 0, 0, 0, 0, 0),
         ])
@@ -146,12 +146,20 @@ def test_public_usage_tool_matches_bounded_report(tmp_path, monkeypatch):
     expected = usage_module.summarise(home, "ctrl-hangul", 100, 150)
     assert _without_generated_at(report) == _without_generated_at(expected)
 
-    assert report["schema_id"] == "kanban-usage-read-v2"
+    assert report["schema_id"] == "kanban-usage-read-v3"
     assert report["read_only"] is True
     assert report["status"] == "measured" and report["coverage"] == "partial"
     assert report["usage_since"] == 100 and report["usage_until"] == 150
     assert report["overall"]["known_runs"] == 2
     assert report["overall"]["known_only_total_tokens"] == 15
+    # read = input + cache_read + cache_write over measured rows; the cache
+    # split must reach the report or providers without cache accounting look
+    # artificially cheap next to providers that report one.
+    assert report["overall"]["known_only_read_tokens"] == 50
+    assert report["overall"]["known_only_cache_read_tokens"] == 40
+    model_a = report["overall"]["by_model"]["provider/model-A"]
+    assert model_a["read_tokens"] == 50 and model_a["cache_read_tokens"] == 40
+    assert model_a["write_tokens"] == 5
     assert report["overall"]["missing_reasons"] == {
         "session_not_found": 1,
         "worker_session_id_missing": 1,
@@ -159,6 +167,7 @@ def test_public_usage_tool_matches_bounded_report(tmp_path, monkeypatch):
     }
     acp = report["overall"]["by_model"]["bridge-acp/gemini-pro-agent"]
     assert acp["status"] == "measured" and acp["total_tokens"] == 0
+    assert acp["read_tokens"] == 0 and acp["cache_read_tokens"] == 0
     assert acp["usage_provenance"] == {"zero_usage_attributed": 1}
     unattributed = report["overall"]["by_model"]["unknown/gemini-3.8-flash-high"]
     assert unattributed["status"] == "unavailable" and unattributed["total_tokens"] is None

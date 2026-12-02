@@ -178,8 +178,19 @@ def context_occupancy() -> dict[str, Any]:
     }
 
 
+def cache_bucket(row: dict[str, Any]) -> tuple[int, int]:
+    """Cache buckets are optional per provider; an absent or invalid bucket
+    contributes nothing to a sum.  Whether a zero means "no cache used" or
+    "no cache accounting" is NOT decidable from the stored rows — consumers
+    must render that case as unknown, never as a measured zero."""
+    def one(value: object) -> int:
+        return value if type(value) is int and value >= 0 else 0
+    return one(row.get("cache_read_tokens")), one(row.get("cache_write_tokens"))
+
+
 def bucket() -> dict[str, Any]:
     return {"runs": 0, "known_runs": 0, "input_tokens": 0, "output_tokens": 0,
+            "cache_read_tokens": 0, "cache_write_tokens": 0,
             "split_known_runs": 0,
             "by_profile": {}, "by_model": {}, "missing_reasons": Counter(),
             "usage_provenance": Counter()}
@@ -250,6 +261,7 @@ def summarise(
                 target["runs"] += 1
                 profile_bucket = target["by_profile"].setdefault(profile, {
                     "runs": 0, "known_runs": 0, "total_tokens": 0,
+                    "read_tokens": 0, "write_tokens": 0,
                     "split_known_runs": 0,
                     "missing_reasons": Counter(),
                 })
@@ -263,6 +275,12 @@ def summarise(
                     target["input_tokens"] += session["input_tokens"]
                     target["output_tokens"] += session["output_tokens"]
                     profile_bucket["total_tokens"] += tokens
+                    session_cache_read, session_cache_write = cache_bucket(session)
+                    target["cache_read_tokens"] += session_cache_read
+                    target["cache_write_tokens"] += session_cache_write
+                    profile_bucket["read_tokens"] += (
+                        session["input_tokens"] + session_cache_read + session_cache_write)
+                    profile_bucket["write_tokens"] += session["output_tokens"]
                 else:
                     target["missing_reasons"][reason] += 1
                     profile_bucket["missing_reasons"][reason] += 1
@@ -279,6 +297,8 @@ def summarise(
                         "known_observations": 0,
                         "input_tokens": 0,
                         "output_tokens": 0,
+                        "cache_read_tokens": 0,
+                        "cache_write_tokens": 0,
                         "split_known_observations": 0,
                         "missing_reasons": Counter(),
                         "usage_provenance": Counter(),
@@ -292,6 +312,9 @@ def summarise(
                         model_bucket["split_known_observations"] += 1
                         model_bucket["input_tokens"] += source["input_tokens"]
                         model_bucket["output_tokens"] += source["output_tokens"]
+                        model_cache_read, model_cache_write = cache_bucket(source)
+                        model_bucket["cache_read_tokens"] += model_cache_read
+                        model_bucket["cache_write_tokens"] += model_cache_write
                     else:
                         model_bucket["missing_reasons"][model_reason or "incomplete_token_fields"] += 1
         by_board[slug] = finish(board)
@@ -308,7 +331,7 @@ def summarise(
             "with NULL billing_provider are unavailable (zero_usage_unattributed)."
         )
     result: dict[str, Any] = {
-        "schema_id": "kanban-usage-read-v2",
+        "schema_id": "kanban-usage-read-v3",
         "read_only": True,
         "generated_at": int(time.time()),
         "usage_since": since,
@@ -344,6 +367,11 @@ def finish(record: dict[str, Any]) -> dict[str, Any]:
         "known_only_total_tokens": total_tokens if record["split_known_runs"] else None,
         "known_only_input_tokens": record["input_tokens"] if record["split_known_runs"] else None,
         "known_only_output_tokens": record["output_tokens"] if record["split_known_runs"] else None,
+        "known_only_read_tokens": (
+            record["input_tokens"] + record["cache_read_tokens"] + record["cache_write_tokens"]
+            if record["split_known_runs"] else None),
+        "known_only_cache_read_tokens": (
+            record["cache_read_tokens"] if record["split_known_runs"] else None),
         "by_profile": {},
         "by_model": {},
         "missing_reasons": dict(sorted(record["missing_reasons"].items())),
@@ -361,6 +389,8 @@ def finish(record: dict[str, Any]) -> dict[str, Any]:
             "status": "measured" if value["known_runs"] else "unavailable",
             "known_only_total_tokens": value["total_tokens"] if value["split_known_runs"] else None,
             "total_tokens": value["total_tokens"] if value["split_known_runs"] else None,
+            "read_tokens": value["read_tokens"] if value["split_known_runs"] else None,
+            "write_tokens": value["write_tokens"] if value["split_known_runs"] else None,
             "missing_reasons": dict(sorted(value["missing_reasons"].items())),
         }
     for key, value in sorted(record["by_model"].items()):
@@ -379,6 +409,12 @@ def finish(record: dict[str, Any]) -> dict[str, Any]:
             "status": "measured" if known_observations else "unavailable",
             "known_only_total_tokens": total,
             "total_tokens": total,
+            "read_tokens": (
+                value["input_tokens"] + value["cache_read_tokens"] + value["cache_write_tokens"]
+                if value["split_known_observations"] else None),
+            "write_tokens": value["output_tokens"] if value["split_known_observations"] else None,
+            "cache_read_tokens": (
+                value["cache_read_tokens"] if value["split_known_observations"] else None),
             "missing_reasons": dict(sorted(value["missing_reasons"].items())),
         }
         if value["usage_provenance"]:
@@ -397,7 +433,7 @@ def unavailable_report(
     """Return a typed no-data report without presenting missing reads as empty totals."""
     occupancy = context_occupancy()
     return {
-        "schema_id": "kanban-usage-read-v2",
+        "schema_id": "kanban-usage-read-v3",
         "read_only": True,
         "generated_at": int(time.time()),
         "usage_since": since,
@@ -416,6 +452,8 @@ def unavailable_report(
             "known_only_total_tokens": None,
             "known_only_input_tokens": None,
             "known_only_output_tokens": None,
+            "known_only_read_tokens": None,
+            "known_only_cache_read_tokens": None,
             "by_profile": {},
             "by_model": {},
             "missing_reasons": {},

@@ -1,5 +1,5 @@
 name: hermes-kanban-capacity
-version: "0.8.0"
+version: "0.9.0"
 requires_hermes: ">=0.23.5"
 description: "Kanban worker capacity surface: the capacity dashboard (saved-vs-effective caps, restart_required labelling, whitelist-guarded writes through the canonical config writer), the /kanban-usage direct gateway command (zero LLM turns), the bounded read-only usage engine, and the usage-report tool/skill."
 author: "Hermes Kanban Capacity"
