@@ -144,7 +144,7 @@ def test_backend_classification(adm, pool_home):
     _profile_config(pool_home, "localbox",
                     "model:\n  provider: custom\n  base_url: http://127.0.0.1:8080/v1\n")
     _profile_config(pool_home, "lanbox",
-                    "model:\n  provider: custom\n  base_url: http://192.168.0.21:11434\n")
+                    "model:\n  provider: custom\n  base_url: http://192.0.2.1:11434\n")
     _profile_config(pool_home, "cloudy",
                     "model:\n  provider: openrouter-codex\n  default: m\n")
     _profile_config(pool_home, "declaredbridge",
