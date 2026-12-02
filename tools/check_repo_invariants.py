@@ -40,7 +40,10 @@ def cited_paths(agents_md: str) -> list[str]:
     """Backticked repo-relative file citations. Commands like `/kanban-usage`
     (leading slash) and directory literals ending in `/` are not filesystem
     citations; root-level filenames like `admission.py` ARE (the table cites
-    them — a slash-only filter gave them a blind spot)."""
+    them — a slash-only filter gave them a blind spot). Backticked prose or
+    expressions containing a slash (`GET /usage`, `fetchJSON(API + "/x")`)
+    are cited too and rejected by name: the fix is to unbacktick them, and
+    the error says so."""
     cited = []
     for token in re.findall(r"`([^`\n]+)`", agents_md):
         if token.startswith("/") or token.endswith("/"):
@@ -91,6 +94,15 @@ def main(root: Path = ROOT) -> int:
             problems.append(
                 f"AGENTS.md cites `{token}` — traversal/empty citations are "
                 "not repo-relative paths; cite the file from the repository root."
+            )
+            continue
+        if re.search(r"[\s(),]", token):
+            problems.append(
+                f"AGENTS.md backticks `{token}`, which is prose or an "
+                "expression, not a filesystem path — the gate reads every "
+                "backticked token containing a slash as a path citation. "
+                "Remove the backticks (backtick only real file/test paths) "
+                "or repoint the row at the enforcing file."
             )
             continue
         target = root / token
