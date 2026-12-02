@@ -124,3 +124,17 @@ def test_workflow_citation_with_pytest_step_passes(tmp_path):
         workflow="jobs:\n  x:\n    steps:\n      - run: python -m pytest -q\n",
     )
     assert _mod.main(root) == 0
+
+
+def test_backticked_non_path_citation_names_the_unbacktick_fix(tmp_path, capsys):
+    # Two real trips in one session (`GET /usage`, a backticked fetch
+    # expression): prose is not a path, and the old "does not exist —
+    # repoint or delete" error hid the actual fix, dropping the backticks.
+    root = _fixture_root(tmp_path, plugin="0.7.0", manifest="0.7.0", pyproject="0.7.0")
+    (root / "AGENTS.md").write_text(
+        "# f\n\nThe `GET /usage` endpoint returns the envelope.\n", encoding="utf-8"
+    )
+    assert _mod.main(root) == 1
+    err = capsys.readouterr().err
+    assert "GET /usage" in err
+    assert "Remove the backticks" in err
