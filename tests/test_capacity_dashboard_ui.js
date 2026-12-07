@@ -1043,23 +1043,50 @@ async function runTests() {
     console.log('Issue #6 IA regressions (tab separation, callout lifecycle, placeholders, grid) passed.');
   }
 
-  // Usage-table row ruling: the usage tables carry the same separator
-  // language as the profile table — one theme-variable rule per row and
-  // none after the last row; spacing lives in the row padding.
+  // Usage-table ruling + column alignment: the table element is the single
+  // grid owning the column tracks; every row is a subgrid of it, so the
+  // column rules land at the same x position in every row. Row rules use
+  // the theme variable and the last row drops its trailing rule; row
+  // spacing lives in the row padding (the table carries only the subgrid
+  // column gap, never a row gap).
   {
     assert(/\.hkc-usage-row\s*\{[^}]*border-bottom:\s*1px solid var\(--color-border/.test(cssCode),
       'usage rows are separated by theme-variable row rules');
     assert(/\.hkc-usage-row:last-child\s*\{[^}]*border-bottom:\s*0/.test(cssCode),
       'the last usage row drops the trailing rule');
-    assert(!/\.hkc-usage-table\s*\{[^}]*gap:/.test(cssCode),
-      'row spacing comes from row padding, not a table-level gap');
+    assert(/\.hkc-usage-table\s*\{[^}]*display:\s*grid/.test(cssCode),
+      'the usage table is the grid that owns the column tracks');
+    assert(/\.hkc-usage-table\s*\{[^}]*grid-template-columns:\s*var\(--hkc-usage-tracks\)/.test(cssCode),
+      'the table declares the shared track template');
+    assert(!/\.hkc-usage-table\s*\{[^}]*row-gap/.test(cssCode),
+      'rows stack without a table-level row gap; spacing comes from row padding');
+    assert(/\.hkc-usage-row\s*\{[^}]*grid-template-columns:\s*subgrid/.test(cssCode),
+      'every usage row is a subgrid of the table tracks so columns align across rows');
+    assert(/\.hkc-usage-row\s*\{[^}]*grid-column:\s*1\s*\/\s*-1/.test(cssCode),
+      'every usage row spans all table tracks');
+    assert(!/\.hkc-usage-row\s*\{[^}]*min-width:\s*480px/.test(cssCode),
+      'the per-row 480px min-width is gone — narrow viewports scroll via the text-column floor');
     // Column ruling: adjacent right-aligned numbers merge without vertical
     // boundaries; every cell after the first carries a full-height rule.
     assert(/\.hkc-usage-row > span \+ span\s*\{[^}]*border-left:\s*1px solid var\(--color-border/.test(cssCode),
       'usage-table columns carry vertical separators after the first column');
     assert(/\.hkc-usage-row\s*\{[^}]*align-items:\s*stretch/.test(cssCode),
       'stretched cells let column separators span the full row height');
-    console.log('Usage-table row and column ruling passed.');
+    // DOM contract: the track template lives on the table element; rows carry
+    // no inline track style — they subgrid the table's tracks.
+    const alignedMounted = await mount({
+      hostLocale: 'en-US',
+      fetchJSON: async (url) => (url.endsWith('/usage') ? minimalUsagePayload() : makePayload()),
+    });
+    await openTab('Usage');
+    const usageTableEl = document.querySelector('.hkc-usage-table');
+    assert(usageTableEl && (usageTableEl.getAttribute('style') || '').includes('--hkc-usage-tracks'),
+      'the table element carries the shared track template');
+    const usageRowEl = document.querySelector('.hkc-usage-row');
+    assert(usageRowEl && !(usageRowEl.getAttribute('style') || '').includes('--hkc-usage-tracks'),
+      'rows carry no inline track style — they subgrid the table tracks');
+    await unmount(alignedMounted.root);
+    console.log('Usage-table ruling and subgrid column alignment passed.');
   }
 
   console.log('ALL kanban-capacity UI real React tests PASSED.');
