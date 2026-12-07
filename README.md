@@ -29,6 +29,16 @@ Mounted at `/hermes-kanban-capacity` (API: `/api/plugins/hermes-kanban-capacity/
 - **Whitelist-guarded settings editor** — A dedicated **Settings** tab keeps editing separate from monitoring: every input shows its current saved value as a placeholder, and you edit supported concurrency caps, dispatcher timing settings, and existing pool capacities without the monitoring view turning into a form. Every write is strictly validated, applied atomically via Hermes Core's canonical config writer, leaves unrelated config sections untouched, and never preempts running workers.
 - **Localized & responsive** — Built-in English, Korean, Chinese, and Japanese (`en` / `ko` / `zh` / `ja`) UI with a mobile-friendly single-column layout.
 
+**Usage tab** — the token report with row- and column-ruled tables, the same `kanban-usage-read-v3` view `/kanban-usage` prints:
+
+![Usage tab](docs/images/dashboard-usage.png)
+
+**Settings tab** — the whitelist-guarded capacity editor; every input shows its current saved value as a placeholder:
+
+![Settings tab](docs/images/dashboard-settings.png)
+
+**Mobile layout** — single-column at 390px wide:
+
 ![kanban-capacity mobile layout](docs/images/dashboard-mobile.png)
 
 ### 2. Worker-Pool Capacity Semantics (`admission.py`)
