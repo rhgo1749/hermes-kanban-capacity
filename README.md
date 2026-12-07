@@ -109,6 +109,12 @@ All writes from the dashboard are restricted to this explicit whitelist:
 | `kanban.dispatch_stale_timeout_seconds` | Seconds without heartbeat before a running task is reclaimed; `0` disables stale detection (Core default: `14400`) | `0` | Gateway restart |
 | `kanban.worker_resources.<pool>.capacity` | Concurrent worker budget for an existing configured pool | `1` | Only while a live verified host-side adapter is observed; otherwise unknown |
 
+### Two settings surfaces
+
+The keys above are top-level Core config (`kanban.*` in `config.yaml`). They are edited only through the dashboard's Settings tab, via the whitelist-guarded writes listed here, and Core reads them at gateway startup — which is why boot-loaded keys are labelled `restart_required`.
+
+The desktop app's plugin settings page is a different surface. It renders this plugin's `config_schema` — currently only `bridge_providers` — and saves into the plugin-owned namespace `plugins.entries.hermes-kanban-capacity.settings`, which the plugin reads at runtime through `ctx.get_config`. Core deliberately keeps plugin settings plugin-relative (global paths and cross-plugin writes are rejected — hermes-agent #64227), so the capacity keys cannot be declared there: a `config_schema` entry for them would be stored in a namespace nothing reads. Edit capacity in the dashboard; edit Bridge providers in the plugin settings page.
+
 ### Example pool configuration (`config.yaml`)
 
 Pool names, backends, and assignee globs are defined in `config.yaml`; the dashboard edits `capacity` for existing pools:
