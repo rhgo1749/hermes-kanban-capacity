@@ -85,7 +85,7 @@ Exposes the same in-process, bounded read-only usage engine (`local_usage.py`, s
 
 ## Install
 
-Requires **Hermes Agent ≥ v0.23.5** (CI is tested against tag `v0.23.5`).
+Requires **Hermes Agent ≥ v0.23.5** (CI is tested against tag `v0.23.6`).
 
 ```bash
 hermes plugins install rhgo1749/hermes-kanban-capacity
@@ -162,7 +162,7 @@ Runtime identity contracts and engineering invariants are documented in [AGENTS.
 
 ## Validation
 
-CI runs the `pytest` suite against a pinned stock Hermes checkout (`v0.23.5`), the `jsdom` dashboard render suite, and a stock-loader registration probe — with no live credentials and no production side effects:
+CI runs the `pytest` suite against a pinned stock Hermes checkout (`v0.23.6`), the `jsdom` dashboard render suite, and a stock-loader registration probe — with no live credentials and no production side effects:
 
 ```bash
 PYTHONPATH=/path/to/hermes-agent pytest -q
