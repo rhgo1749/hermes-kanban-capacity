@@ -569,13 +569,21 @@
   }
 
   function UsageTable(props) {
+    // One track template for the whole table: the table element is the grid
+    // that owns the columns and every row is a subgrid of it, so each column
+    // is sized once from the widest cell across ALL rows. Per-row `auto`
+    // tracks sized every row independently — a longer number widened that
+    // row's column and the vertical rules landed at different x positions
+    // per row (operator screenshot: ragged grid, READ/WRITE edges merging).
+    // The 120px floor on the text column keeps narrow viewports scrolling
+    // (the table's overflow-x) instead of collapsing the name column.
     const style = {
       "--hkc-usage-tracks": props.columns.map(function (column) {
-        return column.track || (column.numeric ? "minmax(84px, auto)" : "minmax(0, 1fr)");
+        return column.track || (column.numeric ? "minmax(84px, auto)" : "minmax(120px, 1fr)");
       }).join(" "),
     };
-    return h("div", { className: "hkc-usage-table", role: "table" },
-      h("div", { className: "hkc-usage-row hkc-usage-head", role: "row", style: style },
+    return h("div", { className: "hkc-usage-table", role: "table", style },
+      h("div", { className: "hkc-usage-row hkc-usage-head", role: "row" },
         props.columns.map(function (column) {
           return h("span", {
             role: "columnheader",
@@ -584,7 +592,7 @@
           }, column.label);
         })),
       props.rows.map(function (row, index) {
-        return h("div", { className: "hkc-usage-row", role: "row", key: String(row.key === undefined ? index : row.key), style: style },
+        return h("div", { className: "hkc-usage-row", role: "row", key: String(row.key === undefined ? index : row.key) },
           props.columns.map(function (column) {
             return h("span", {
               role: "cell",

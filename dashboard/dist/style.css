@@ -666,23 +666,27 @@
 }
 
 .hkc-usage-table {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: var(--hkc-usage-tracks);
+  column-gap: 12px;
   overflow-x: auto;
 }
 
-/* Row ruling: the usage tables share the profile table's separator
-   language — one low-contrast rule per row so a long model name and the
-   right-aligned numbers stay visually connected across the row. The head
-   is a usage row too, so it caps the columns with the same rule; the last
-   row drops its trailing rule. Row spacing comes from the row padding,
-   never from a table-level gap (that would double the rhythm). */
+/* Row and column ruling on shared tracks: the table element is the single
+   grid that owns the column tracks (--hkc-usage-tracks) and every row is a
+   subgrid of it, so each column is sized once from the widest cell across
+   ALL rows and the vertical rules meet the row rules at the same corners in
+   every row. Per-row `auto` tracks used to size each row independently — a
+   longer number widened that row's column and the grid came out ragged.
+   The head is a usage row too, so it caps the columns with the same rule;
+   the last row drops its trailing rule. Row spacing comes from the row
+   padding — the table carries only the column gap the subgrid tracks need,
+   never a row gap (that would double the rhythm). */
 .hkc-usage-row {
   display: grid;
-  grid-template-columns: var(--hkc-usage-tracks);
-  gap: 12px;
+  grid-template-columns: subgrid;
+  grid-column: 1 / -1;
   align-items: stretch;
-  min-width: 480px;
   border-bottom: 1px solid var(--color-border, color-mix(in srgb, currentColor 18%, transparent));
 }
 
