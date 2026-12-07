@@ -140,6 +140,55 @@ function extractTranslations() {
   return new Function('return (' + expression + ');')();
 }
 
+// Minimal CSS specificity counter for the flat selectors in style.css:
+// ids, classes/attributes/pseudo-classes, element names. :not(x) contributes
+// its argument's specificity. Scoped to what this stylesheet needs — this is
+// not a general CSS parser.
+function specificityOf(selector) {
+  const normalized = selector.replace(/:not\(([^)]*)\)/g, (_match, inner) => ' ' + inner.trim() + ' ');
+  let a = 0;
+  let b = 0;
+  let c = 0;
+  const tokenRe = /#[\w-]+|\.[\w-]+|\[[^\]]*\]|::[\w-]+|:[\w-]+|[a-zA-Z][\w-]*|[>+~*]/g;
+  let token;
+  while ((token = tokenRe.exec(normalized)) !== null) {
+    const value = token[0];
+    if (value.startsWith('#')) a += 1;
+    else if (value.startsWith('.') || value.startsWith('[')) b += 1;
+    else if (value.startsWith('::')) c += 1;
+    else if (value.startsWith(':')) b += 1;
+    else if (value === '*' || value === '>' || value === '+' || value === '~') { /* no contribution */ }
+    else c += 1;
+  }
+  return [a, b, c];
+}
+
+function beatsSpecificity(candidate, rival) {
+  for (let i = 0; i < 3; i += 1) {
+    if (candidate[i] !== rival[i]) return candidate[i] > rival[i];
+  }
+  return false;
+}
+
+function minimalUsagePayload() {
+  return {
+    watermark: { since: 1795972042, set_at: '2026-11-30T02:07:22' },
+    bridge_providers: [],
+    error: null,
+    report: {
+      schema_id: 'kanban-usage-read-v3',
+      read_only: true,
+      overall: {
+        runs: 1, known_runs: 1, unknown_runs: 0, coverage: 'complete',
+        known_only_read_tokens: 100, known_only_output_tokens: 10,
+        by_profile: { 'tester-1': { runs: 1, read_tokens: 100, write_tokens: 10 } },
+        by_model: { 'host/model-x': { provider: 'host', model: 'model-x', observations: 1, known_observations: 1, read_tokens: 100, write_tokens: 10 } },
+      },
+      boards: { 'test-board': { runs: 1, known_runs: 1, known_only_read_tokens: 100, known_only_output_tokens: 10 } },
+    },
+  };
+}
+
 async function runTests() {
   console.log('Running kanban-capacity real React ' + React.version + ' regression suite...');
 
@@ -785,6 +834,130 @@ async function runTests() {
     assert(document.body.textContent.includes('Retry loading usage'));
     await unmount(failed.root);
     console.log('Usage tab envelope, cache-hit invariants and fail-open rendering passed.');
+  }
+
+  // Issue #5 review regressions: scoped tab specificity, tab-aware header
+  // refresh with a stale-data banner, per-key input floors, compact profile
+  // stacking, semantic chip tones, pool tag dedup, usage numeric headers,
+  // and the Korean window copy.
+  {
+    // 1) Tab rules are scoped under .hkc so they outrank the shared button
+    //    control rules instead of losing the specificity fight.
+    assert(!/(^|\n)\.hkc-tab(-active)?\s*[,{]/.test(cssCode), 'no unscoped .hkc-tab rules remain');
+    assert(cssCode.includes('.hkc .hkc-tab {'), 'scoped tab base rule present');
+    assert(cssCode.includes('.hkc .hkc-tab:hover:not(:disabled) {'), 'scoped tab hover rule present');
+    assert(cssCode.includes('.hkc .hkc-tab-active,'), 'scoped tab active rule present');
+    assert(cssCode.includes('.hkc .hkc-tab-active:hover:not(:disabled) {'), 'scoped tab active hover rule present');
+    const buttonBase = specificityOf('.hkc button');
+    const buttonHover = specificityOf('.hkc button:hover:not(:disabled)');
+    assert(beatsSpecificity(specificityOf('.hkc .hkc-tab'), buttonBase), 'tab base outranks button base');
+    assert(beatsSpecificity(specificityOf('.hkc .hkc-tab:hover:not(:disabled)'), buttonHover), 'tab hover outranks button hover');
+    assert(beatsSpecificity(specificityOf('.hkc .hkc-tab-active'), buttonBase), 'tab active outranks button base');
+    assert(beatsSpecificity(specificityOf('.hkc .hkc-tab-active:hover:not(:disabled)'), buttonHover), 'tab active hover outranks button hover');
+    // Disabled buttons dim through the muted foreground color, never the
+    // banned opacity value (the existing disabled-contrast contract holds).
+    assert(/\.hkc button:disabled\s*\{[^}]*color:\s*var\(--color-muted-foreground/.test(cssCode),
+      'disabled buttons dim through muted foreground color');
+    assert(!cssCode.includes('opacity: 0.65'), 'disabled controls never use the banned opacity');
+
+    // 2) Compact profile stacking lives entirely in the 899px block: the
+    //    head hides and cell labels show exactly when rows stack.
+    const compactQuery = cssCode.match(/@media \(max-width: 899px\) \{([\s\S]*?)^\}/m);
+    assert(compactQuery, 'compact layout query present');
+    assert(/\.hkc-profile-head\s*\{\s*display:\s*none;\s*\}/.test(compactQuery[1]),
+      'profile head hides when rows stack');
+    assert(/\.hkc-cell-label\s*\{\s*display:\s*inline;/.test(compactQuery[1]),
+      'cell labels show when rows stack');
+    const narrowQuery = cssCode.match(/@media \(max-width: 479px\) \{([\s\S]*?)^\}/m);
+    assert(narrowQuery && !/\.hkc-profile-head/.test(narrowQuery[1]) && !/\.hkc-cell-label/.test(narrowQuery[1]),
+      '479px block does not duplicate profile stacking rules');
+
+    // 3) Per-key input floors: the stale timeout input accepts 0 with the
+    //    zero-floor hint; every other key keeps min=1 and the 1-floor hint.
+    const floorMounted = await mount({ hostLocale: 'en-US' });
+    const staleInput = document.querySelector('input[aria-label="New value for Stale reclaim timeout (seconds)"]');
+    assert.strictEqual(staleInput.getAttribute('min'), '0', 'stale timeout input accepts 0');
+    const staleHint = document.getElementById(staleInput.getAttribute('aria-describedby').split(' ')[0]);
+    assert(staleHint.textContent.includes('0 or greater'), 'stale timeout hint states the zero floor');
+    assert(staleHint.textContent.includes('0 disables stale detection'), 'stale timeout hint explains the zero value');
+    const spawnInput = document.querySelector('input[aria-label="New value for Per-board concurrency cap"]');
+    assert.strictEqual(spawnInput.getAttribute('min'), '1', 'other keys floor at 1');
+    const spawnHint = document.getElementById(spawnInput.getAttribute('aria-describedby').split(' ')[0]);
+    assert(spawnHint.textContent.includes('1 or greater'), 'other-key hint keeps the 1 floor');
+    await unmount(floorMounted.root);
+
+    // 4) Tab-aware header refresh: the Usage tab reloads /usage (never
+    //    /limits), the aria-label follows the active tab, and a failed
+    //    refresh over loaded data surfaces the stale-data banner.
+    const refreshCalls = [];
+    let usageFails = 0;
+    const refreshMounted = await mount({
+      hostLocale: 'en-US',
+      fetchJSON: async (url) => {
+        refreshCalls.push(url);
+        if (url.endsWith('/usage')) {
+          if (usageFails > 0) { usageFails -= 1; throw new Error('503: usage engine unavailable'); }
+          return minimalUsagePayload();
+        }
+        return makePayload();
+      },
+    });
+    await act(async () => buttonByText('Usage').dispatchEvent(new window.MouseEvent('click', { bubbles: true })));
+    const usageBefore = refreshCalls.filter((url) => url.endsWith('/usage')).length;
+    const limitsBefore = refreshCalls.length - usageBefore;
+    assert.strictEqual(usageBefore, 1, 'usage loads on first tab use');
+    await act(async () => buttonByLabel('Retry loading usage').dispatchEvent(new window.MouseEvent('click', { bubbles: true })));
+    assert.strictEqual(refreshCalls.filter((url) => url.endsWith('/usage')).length, usageBefore + 1,
+      'Usage-tab refresh reloads /usage');
+    assert.strictEqual(refreshCalls.length - refreshCalls.filter((url) => url.endsWith('/usage')).length, limitsBefore,
+      'Usage-tab refresh never calls /limits');
+    usageFails = 1;
+    await act(async () => buttonByLabel('Retry loading usage').dispatchEvent(new window.MouseEvent('click', { bubbles: true })));
+    assert(document.body.textContent.includes('Refresh failed; showing the last loaded values.'),
+      'failed usage refresh surfaces the stale-data banner');
+    assert(document.querySelector('.hkc-warning details pre').textContent.includes('usage engine unavailable'),
+      'banner keeps the server text in technical details');
+    await act(async () => buttonByText('Capacity').dispatchEvent(new window.MouseEvent('click', { bubbles: true })));
+    assert(buttonByLabel('Retry loading limits'), 'refresh aria-label follows the active tab');
+    await unmount(refreshMounted.root);
+
+    // 5) Semantic chip tones render from observed state, and the CSS rules
+    //    for all three tones exist.
+    const toneMounted = await mount({ hostLocale: 'en-US' });
+    assert(document.querySelector('.hkc-chip--live'), 'verified enforcement carries the live tone');
+    assert(document.querySelector('.hkc-chip--warning'), 'restart-required carries the warning tone');
+    assert(document.querySelector('.hkc-chip--danger'), 'over-capacity carries the danger tone');
+    for (const tone of ['live', 'warning', 'danger']) {
+      assert(cssCode.includes('.hkc-chip--' + tone + ' {'), 'semantic tone rule present: ' + tone);
+    }
+    await unmount(toneMounted.root);
+
+    // 6) The pool heading drops the bracket tag when backend equals the
+    //    pool name; a distinct backend still renders it.
+    const sameName = makePayload();
+    sameName.usage.pools = [{ pool: 'local', backend: 'local', used: 1, capacity: 2 }];
+    const dedupMounted = await mount({ fetchJSON: async () => sameName });
+    const heading = document.querySelector('.hkc-pool-heading');
+    assert(heading.textContent.includes('local'), 'pool name renders');
+    assert(!heading.textContent.includes('[local]'), 'duplicate backend tag omitted');
+    await unmount(dedupMounted.root);
+
+    // 7) Usage table numeric headers carry the numeric class, and the
+    //    Korean empty copy says 집계 기간 (window), never 창구 (counter).
+    const emptyModels = minimalUsagePayload();
+    emptyModels.report.overall.by_model = {};
+    const usageMounted = await mount({
+      hostLocale: 'ko-KR',
+      fetchJSON: async (url) => (url.endsWith('/usage') ? emptyModels : makePayload()),
+    });
+    await act(async () => buttonByText('사용량').dispatchEvent(new window.MouseEvent('click', { bubbles: true })));
+    const numericHeads = document.querySelectorAll('.hkc-usage-head .hkc-usage-numeric');
+    assert(numericHeads.length >= 3, 'numeric usage headers carry the numeric class');
+    assert(document.body.textContent.includes('이 집계 기간에 모델 관측이 없습니다'), 'Korean empty copy uses 집계 기간');
+    assert(!document.body.textContent.includes('창구'), 'Korean mistranslation 창구 is gone');
+    await unmount(usageMounted.root);
+
+    console.log('Issue #5 review regressions (tab specificity, refresh routing, input floors, tones, copy) passed.');
   }
 
   console.log('ALL kanban-capacity UI real React tests PASSED.');

@@ -83,6 +83,7 @@
       staleTimeoutHint: "A running task longer than this without heartbeat is treated as stale and reclaimed. 0 disables stale detection.",
       newValue: "New value",
       inputHint: "Enter an integer of 1 or greater.",
+      inputHintZero: "Enter an integer of 0 or greater. 0 disables stale detection.",
       save: "Save",
       saving: "Saving…",
       discard: "Discard",
@@ -207,6 +208,7 @@
       staleTimeoutHint: "이 시간보다 길게 하트비트가 없는 실행 중 작업은 중단된 것으로 간주되어 회수됩니다. 0이면 중단 감지 비활성화.",
       newValue: "새 값",
       inputHint: "1 이상의 정수를 입력하세요.",
+      inputHintZero: "0 이상의 정수를 입력하세요. 0이면 중단 감지를 비활성화합니다.",
       save: "저장",
       saving: "저장 중…",
       discard: "취소",
@@ -260,9 +262,9 @@
       usageCacheEstimate: "알 수 없음(추정)",
       usageCacheBelowOne: "1% 미만",
       usageUnavailableTitle: "사용량 보고 소스를 사용할 수 없습니다. 누락은 0이 아닙니다.",
-      usageNoModels: "이 창구에 모델 관측이 없습니다.",
-      usageNoProfiles: "이 창구에 프로필 활동이 없습니다.",
-      usageNoBoards: "이 창구에 실행을 보고한 보드가 없습니다.",
+      usageNoModels: "이 집계 기간에 모델 관측이 없습니다.",
+      usageNoProfiles: "이 집계 기간에 프로필 활동이 없습니다.",
+      usageNoBoards: "이 집계 기간에 실행을 보고한 보드가 없습니다.",
       usageLoadFailed: "사용량 보고 불러오기 실패",
       retryUsage: "사용량 다시 불러오기",
     },
@@ -331,6 +333,7 @@
       staleTimeoutHint: "运行超过该时长且无心跳的任务将被视为失联并回收。0 表示禁用失联检测。",
       newValue: "新值",
       inputHint: "请输入大于或等于 1 的整数。",
+      inputHintZero: "请输入大于或等于 0 的整数。0 表示禁用失联检测。",
       save: "保存",
       saving: "正在保存…",
       discard: "放弃更改",
@@ -455,6 +458,7 @@
       staleTimeoutHint: "この時間より長くハートビートがない実行中タスクは停止とみなされ回収されます。0 で停止検出を無効化。",
       newValue: "新しい値",
       inputHint: "1 以上の整数を入力してください。",
+      inputHintZero: "0 以上の整数を入力してください。0 は停止検出の無効化です。",
       save: "保存",
       saving: "保存中…",
       discard: "破棄",
@@ -585,11 +589,19 @@
   }
 
   function UsageTable(props) {
-    const style = { "--hkc-usage-tracks": props.columns.map(function () { return "minmax(0, 1fr)"; }).join(" ") };
+    const style = {
+      "--hkc-usage-tracks": props.columns.map(function (column) {
+        return column.track || (column.numeric ? "minmax(84px, auto)" : "minmax(0, 1fr)");
+      }).join(" "),
+    };
     return h("div", { className: "hkc-usage-table", role: "table" },
       h("div", { className: "hkc-usage-row hkc-usage-head", role: "row", style: style },
         props.columns.map(function (column) {
-          return h("span", { role: "columnheader", key: column.id }, column.label);
+          return h("span", {
+            role: "columnheader",
+            key: column.id,
+            className: column.numeric ? "hkc-usage-numeric" : undefined,
+          }, column.label);
         })),
       props.rows.map(function (row, index) {
         return h("div", { className: "hkc-usage-row", role: "row", key: String(row.key === undefined ? index : row.key), style: style },
@@ -759,12 +771,14 @@
   }
 
   function StatusChip(props) {
+    // tone (optional) maps to hkc-chip--live/warning/danger; default stays neutral.
+    const chipClass = "hkc-chip" + (props.tone ? " hkc-chip--" + props.tone : "");
     if (props.label !== undefined) {
-      return h("span", { className: "hkc-chip" },
+      return h("span", { className: chipClass },
         h("span", { className: "hkc-chip-label" }, props.label),
         h("span", { className: "hkc-chip-value" }, props.value));
     }
-    return h("span", { className: "hkc-chip" }, props.children);
+    return h("span", { className: chipClass }, props.children);
   }
 
   function TechnicalDetails(props) {
@@ -791,7 +805,7 @@
         h("div", { className: "hkc-gauge-track" },
           h("div", { className: "hkc-gauge-fill", style: { width: percent + "%" } }))),
       h("span", { className: "hkc-helper" }, capacity === 0 ? props.zeroCapacityLabel(used) : props.label),
-      over ? h(StatusChip, null, props.overLabel) : null);
+      over ? h(StatusChip, { tone: "danger" }, props.overLabel) : null);
   }
 
   function EffectiveStatus(props) {
@@ -813,10 +827,10 @@
             // restart marker is present (unverified pool rows), the unknown
             // chip stays — it is the only uncertainty signal.
             ? null
-            : h(StatusChip, null, props.limit ? props.effectiveUnavailable : props.unavailable))
+            : h(StatusChip, { tone: "warning" }, props.limit ? props.effectiveUnavailable : props.unavailable))
         : h(StatusChip, { label: props.effectiveLabel + ": ", value: String(effective) }),
       limit.restart_required === true
-        ? h(StatusChip, null, props.restartLabel)
+        ? h(StatusChip, { tone: "warning" }, props.restartLabel)
         : null);
   }
 
@@ -865,11 +879,11 @@
     const state = enf.state;
     if (state === "verified") {
       const count = Array.isArray(enf.live_instances) ? enf.live_instances.length : 0;
-      return h(StatusChip, null, props.enforcementVerified(count));
+      return h(StatusChip, { tone: "live" }, props.enforcementVerified(count));
     }
-    if (state === "degraded") return h(StatusChip, null, props.enforcementDegraded);
-    if (state === "disabled") return h(StatusChip, null, props.enforcementDisabled);
-    return h(StatusChip, null, props.enforcementUnverified);
+    if (state === "degraded") return h(StatusChip, { tone: "danger" }, props.enforcementDegraded);
+    if (state === "disabled") return h(StatusChip, { tone: "danger" }, props.enforcementDisabled);
+    return h(StatusChip, { tone: "warning" }, props.enforcementUnverified);
   }
 
   function PoolSummary(props) {
@@ -895,7 +909,9 @@
         return h("div", { className: "hkc-pool-row", key: String(pool.pool) },
           h("div", { className: "hkc-pool-heading" },
             h("strong", { className: "hkc-value-title" }, String(pool.pool || props.unavailable)),
-            h("span", { className: "hkc-identifier" }, "[" + String(pool.backend || props.unavailable) + "]")),
+            String(pool.backend) !== String(pool.pool)
+              ? h("span", { className: "hkc-identifier" }, "[" + String(pool.backend || props.unavailable) + "]")
+              : null),
           h(UsageMetric, {
             used: pool.used,
             capacity: limit && limit.saved === null ? null : pool.capacity,
@@ -966,10 +982,10 @@
             : String(row.capacity)),
           h("span", { className: "hkc-status-list" },
             row.restart_required === true
-              ? h(StatusChip, null, props.restartLabel)
+              ? h(StatusChip, { tone: "warning" }, props.restartLabel)
               : (row.capacity_effective !== null && row.capacity_effective !== undefined
                   ? null
-                  : h(StatusChip, null, props.effectiveUnavailable))));
+                  : h(StatusChip, { tone: "warning" }, props.effectiveUnavailable))));
       },
     },
   ];
@@ -1011,7 +1027,12 @@
     const limit = props.limit;
     const label = props.title;
     const draft = props.draft === undefined ? "" : String(props.draft);
-    const validation = validationKey(draft, limit.saved, keyMinimum(limit.key));
+    const minimum = keyMinimum(limit.key);
+    const validation = validationKey(draft, limit.saved, minimum);
+    // Mirror the per-key floor in the input attributes and hint copy: the
+    // stale-timeout key accepts 0 ("disable stale detection"); the rest of
+    // the whitelist floors at 1.
+    const inputHint = props.t(minimum === 0 ? "inputHintZero" : "inputHint");
     const rowError = props.rowError;
     const rowNote = props.rowNote;
     return h("article", { className: "hkc-setting-card" },
@@ -1041,7 +1062,7 @@
         h("input", {
           id: props.inputId,
           type: "number",
-          min: "1",
+          min: String(minimum),
           step: "1",
           inputMode: "numeric",
           value: draft,
@@ -1051,7 +1072,7 @@
           disabled: props.busy,
           onChange: function (event) { props.onDraft(limit.key, event.target.value); },
         }),
-        h("span", { id: props.hintId, className: "hkc-helper" }, props.hint),
+        h("span", { id: props.hintId, className: "hkc-helper" }, inputHint),
         validation ? h("span", { id: props.validationId, className: "hkc-inline-message", role: "status" }, props.t(validation)) : null,
         rowError ? h("div", { className: "hkc-error", role: "alert" },
           h("span", null, props.t(rowError.key)),
@@ -1118,6 +1139,13 @@
         setUsageLoading(false);
       });
     }, []);
+
+    // The header refresh button follows the active tab: the Usage tab owns
+    // its own report endpoint, so refreshing there must reload /usage.
+    const refreshActive = hooks.useCallback(function () {
+      if (view === "usage") return loadUsage();
+      return load();
+    }, [view, load, loadUsage]);
 
     // The usage engine scans every board DB and profile state DB; it loads
     // on first use of the tab, never alongside the capacity view.
@@ -1311,11 +1339,14 @@
             }))),
           h("button", {
             type: "button",
-            onClick: load,
-            disabled: loading,
-            "aria-label": t("retryLoad"),
-          }, loading ? t("refreshing") : t("refresh")))),
+            onClick: refreshActive,
+            disabled: loading || usageLoading,
+            "aria-label": t(view === "usage" ? "retryUsage" : "retryLoad"),
+          }, loading || usageLoading ? t("refreshing") : t("refresh")))),
       localeFeedback ? h("p", { className: "hkc-helper hkc-locale-feedback", role: "status", "aria-live": "polite" }, t(localeFeedback)) : null,
+      view === "usage" && usageError && usageEnvelope ? h("div", { className: "hkc-warning", role: "alert" },
+        h("p", null, t("staleRefresh")),
+        h(TechnicalDetails, { error: usageError, label: t("technicalDetails") })) : null,
       view === "usage"
         ? h(UsageReport, { t: t, envelope: usageEnvelope, loading: usageLoading, onRetry: loadUsage })
         : null,
@@ -1397,7 +1428,6 @@
                       t: t,
                       keyLabel: t("settingsKey"),
                       newValueLabel: t("newValue"),
-                      hint: t("inputHint"),
                       savedLabel: savedLabel,
                       effectiveLabel: effectiveLabel,
                       effectiveUnavailable: effectiveUnavailable,
