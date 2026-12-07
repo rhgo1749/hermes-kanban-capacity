@@ -16,7 +16,16 @@
   background: transparent;
   font: inherit;
   line-height: 1.5;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+}
+
+/* Host themes may paint global code/pre surfaces with opaque fills. Raw
+   configuration keys and technical details must stay plain text on the
+   dashboard surface, while still inheriting the active theme's text color. */
+.hkc code,
+.hkc pre {
+  background: transparent;
+  color: inherit;
 }
 
 .hkc h1,
@@ -29,6 +38,7 @@
 
 .hkc-header {
   display: flex;
+  flex-wrap: wrap;
   min-width: 0;
   align-items: flex-start;
   justify-content: space-between;
@@ -51,14 +61,15 @@
 .hkc-header-actions {
   min-width: 0;
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-end;
   justify-content: flex-end;
   gap: 12px;
 }
 
 .hkc-language-field {
-  min-width: 160px;
   display: flex;
+  min-width: 0;
   flex-direction: column;
   gap: 8px;
   font-size: 14px;
@@ -86,9 +97,9 @@
   align-items: stretch;
   gap: 12px;
   padding: 16px;
-  border: 1px solid currentColor;
+  border: 1px solid var(--color-border, color-mix(in srgb, currentColor 18%, transparent));
   border-radius: 10px;
-  background: transparent;
+  background: var(--color-card, color-mix(in srgb, currentColor 3%, transparent));
 }
 
 .hkc-card-title {
@@ -138,23 +149,23 @@
 .hkc-gauge-track {
   height: 10px;
   overflow: hidden;
-  border: 1px solid currentColor;
+  border: 1px solid var(--color-border, color-mix(in srgb, currentColor 18%, transparent));
   border-radius: 999px;
-  background: transparent;
+  background: color-mix(in srgb, currentColor 8%, transparent);
 }
 
 .hkc-gauge-fill {
   height: 100%;
-  border-inline-end: 1px solid currentColor;
   background: currentColor;
 }
 
 .hkc-helper {
   min-width: 0;
+  color: var(--color-muted-foreground, inherit);
   font-size: 13px;
   line-height: 18px;
   font-weight: 400;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }
 
 .hkc-status-list {
@@ -170,15 +181,16 @@
   max-width: 100%;
   display: inline-flex;
   align-items: center;
+  gap: 0.25em;
   padding: 3px 8px;
-  border: 1px solid currentColor;
+  border: 1px solid var(--color-border, color-mix(in srgb, currentColor 18%, transparent));
   border-radius: 999px;
-  background: transparent;
+  background: color-mix(in srgb, currentColor 4%, transparent);
   font-size: 12px;
   line-height: 16px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }
 
 .hkc-chip-label {
@@ -194,6 +206,26 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* Semantic tones: mix toward the theme's semantic vars when present; the
+   fallback stays currentColor-based so an unthemed host keeps a legible
+   chip instead of resolving an undefined var(). */
+.hkc-chip--live {
+  border-color: color-mix(in srgb, var(--color-success, currentColor) 55%, transparent);
+  color: var(--color-success, currentColor);
+}
+
+.hkc-chip--warning {
+  border-color: color-mix(in srgb, var(--color-warning, currentColor) 65%, transparent);
+  color: var(--color-warning, currentColor);
+}
+
+.hkc-chip--danger {
+  border-color: color-mix(in srgb, var(--color-destructive, currentColor) 65%, transparent);
+  color: var(--color-destructive, currentColor);
+}
+
+
+
 .hkc-pool-list {
   min-width: 0;
   display: grid;
@@ -207,8 +239,9 @@
   flex-direction: column;
   gap: 12px;
   padding: 12px;
-  border: 1px solid currentColor;
+  border: 1px solid var(--color-border, color-mix(in srgb, currentColor 18%, transparent));
   border-radius: 8px;
+  background: color-mix(in srgb, currentColor 3%, transparent);
 }
 
 .hkc-pool-heading {
@@ -233,7 +266,7 @@
 .hkc-identifier {
   font-size: 14px;
   line-height: 20px;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }
 
 .hkc-profile-table {
@@ -252,9 +285,13 @@
   align-items: start;
   gap: 12px;
   padding: 12px 0;
-  border-bottom: 1px solid currentColor;
+  border-bottom: 1px solid var(--color-border, color-mix(in srgb, currentColor 18%, transparent));
   font-size: 14px;
   line-height: 20px;
+}
+
+.hkc-profile-row:last-child {
+  border-bottom: 0;
 }
 
 .hkc-profile-head {
@@ -289,7 +326,7 @@
 
 .hkc-profile-id {
   align-items: flex-start;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }
 
 .hkc-profile-cap {
@@ -310,7 +347,7 @@
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 16px;
   padding: 16px 0;
-  border-top: 1px solid currentColor;
+  border-top: 1px solid var(--color-border, color-mix(in srgb, currentColor 18%, transparent));
 }
 
 .hkc-setting-summary,
@@ -334,7 +371,7 @@
   font-size: 14px;
   line-height: 20px;
   font-variant-numeric: tabular-nums;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }
 
 .hkc-field-label {
@@ -348,11 +385,11 @@
 .hkc button {
   min-height: 44px;
   max-width: 100%;
-  border: 1px solid currentColor;
+  border: 1px solid var(--color-border, color-mix(in srgb, currentColor 18%, transparent));
   border-radius: 6px;
   padding: 10px 12px;
   color: inherit;
-  background: transparent;
+  background: var(--color-card, color-mix(in srgb, currentColor 3%, transparent));
   font: inherit;
   font-size: 14px;
   line-height: 20px;
@@ -384,10 +421,16 @@
 .hkc button {
   cursor: pointer;
   font-weight: 600;
+  white-space: nowrap;
+}
+
+.hkc button:hover:not(:disabled) {
+  background: color-mix(in srgb, currentColor 8%, var(--color-card, transparent));
 }
 
 .hkc button:disabled {
   cursor: not-allowed;
+  background: color-mix(in srgb, currentColor 4%, transparent);
 }
 
 .hkc button:focus-visible,
@@ -412,15 +455,31 @@
   max-width: 100%;
   font-size: 13px;
   line-height: 18px;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }
 
 .hkc-error,
 .hkc-warning,
 .hkc-success {
   padding: 10px 12px;
-  border: 1px solid currentColor;
+  border: 1px solid var(--color-border, color-mix(in srgb, currentColor 18%, transparent));
   border-radius: 6px;
+}
+
+
+.hkc-error {
+  border-color: color-mix(in srgb, var(--color-destructive, currentColor) 65%, transparent);
+  color: var(--color-destructive, currentColor);
+}
+
+.hkc-warning {
+  border-color: color-mix(in srgb, var(--color-warning, currentColor) 65%, transparent);
+  color: var(--color-warning, currentColor);
+}
+
+.hkc-success {
+  border-color: color-mix(in srgb, var(--color-success, currentColor) 65%, transparent);
+  color: var(--color-success, currentColor);
 }
 
 .hkc-warning,
@@ -449,7 +508,7 @@
 .hkc-technical pre {
   max-width: 100%;
   white-space: pre-wrap;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
   font: inherit;
 }
 
@@ -472,8 +531,32 @@
     grid-template-columns: minmax(0, 1fr);
   }
 
+  /* One column per profile row is only legible with visible cell labels.
+     Move the single-column profile layout and its labels to this breakpoint
+     so 480px–899px cannot inherit the multi-column head with bare values. */
   .hkc-profile-row {
     grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
+
+  .hkc-profile-head {
+    display: none;
+  }
+
+  .hkc-profile-cell {
+    flex-direction: row;
+    justify-content: space-between;
+    align-items: flex-start;
+    text-align: right;
+  }
+
+  .hkc-cell-label {
+    display: inline;
+    text-align: left;
+  }
+
+  .hkc-profile-cap {
+    align-items: flex-end;
   }
 
   .hkc-setting-card {
@@ -505,35 +588,6 @@
   .hkc-pool-list {
     grid-template-columns: minmax(0, 1fr);
   }
-
-  .hkc-profile-row {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 8px;
-  }
-
-  .hkc-profile-head {
-    display: none;
-  }
-
-  .hkc-profile-cell {
-    flex-direction: row;
-    justify-content: space-between;
-    align-items: flex-start;
-    text-align: right;
-  }
-
-  .hkc-cell-label {
-    display: inline;
-    text-align: left;
-  }
-
-  .hkc-profile-cap {
-    align-items: flex-end;
-  }
-
-  .hkc-setting-card {
-    grid-template-columns: minmax(0, 1fr);
-  }
 }
 
 @media (min-width: 900px) and (max-width: 1439px) {
@@ -555,11 +609,13 @@
 
 .hkc-tabs {
   display: flex;
+  flex-wrap: wrap;
   gap: 4px;
   padding: 4px;
-  border: 1px solid currentColor;
+  border: 1px solid var(--color-border, color-mix(in srgb, currentColor 18%, transparent));
   border-radius: 12px;
   width: max-content;
+  max-width: 100%;
 }
 
 .hkc-tab {
@@ -572,8 +628,13 @@
   color: inherit;
 }
 
+.hkc-tab:hover:not(:disabled) {
+  background: color-mix(in srgb, currentColor 8%, transparent);
+}
+
 .hkc-tab-active {
   font-weight: 700;
+  background: color-mix(in srgb, currentColor 12%, transparent);
   text-decoration: underline;
   text-underline-offset: 4px;
 }
@@ -582,6 +643,7 @@
   font-size: 1.6rem;
   font-weight: 700;
   margin: 4px 0;
+  font-variant-numeric: tabular-nums;
 }
 
 .hkc-usage-table {
@@ -604,6 +666,10 @@
   text-transform: uppercase;
   letter-spacing: 0.04em;
   opacity: 0.75;
+}
+
+.hkc-usage-head .hkc-usage-numeric {
+  opacity: 1;
 }
 
 .hkc-usage-numeric {
