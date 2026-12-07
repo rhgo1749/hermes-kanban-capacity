@@ -1043,6 +1043,25 @@ async function runTests() {
     console.log('Issue #6 IA regressions (tab separation, callout lifecycle, placeholders, grid) passed.');
   }
 
+  // Usage-table row ruling: the usage tables carry the same separator
+  // language as the profile table — one theme-variable rule per row and
+  // none after the last row; spacing lives in the row padding.
+  {
+    assert(/\.hkc-usage-row\s*\{[^}]*border-bottom:\s*1px solid var\(--color-border/.test(cssCode),
+      'usage rows are separated by theme-variable row rules');
+    assert(/\.hkc-usage-row:last-child\s*\{[^}]*border-bottom:\s*0/.test(cssCode),
+      'the last usage row drops the trailing rule');
+    assert(!/\.hkc-usage-table\s*\{[^}]*gap:/.test(cssCode),
+      'row spacing comes from row padding, not a table-level gap');
+    // Column ruling: adjacent right-aligned numbers merge without vertical
+    // boundaries; every cell after the first carries a full-height rule.
+    assert(/\.hkc-usage-row > span \+ span\s*\{[^}]*border-left:\s*1px solid var\(--color-border/.test(cssCode),
+      'usage-table columns carry vertical separators after the first column');
+    assert(/\.hkc-usage-row\s*\{[^}]*align-items:\s*stretch/.test(cssCode),
+      'stretched cells let column separators span the full row height');
+    console.log('Usage-table row and column ruling passed.');
+  }
+
   console.log('ALL kanban-capacity UI real React tests PASSED.');
 }
 
