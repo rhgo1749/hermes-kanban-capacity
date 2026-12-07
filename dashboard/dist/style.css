@@ -67,10 +67,12 @@
   gap: 12px;
 }
 
+/* Compact inline control: the label sits beside the select instead of
+   stacking above it (Issue #6 header de-crowding). */
 .hkc-language-field {
   display: flex;
   min-width: 0;
-  flex-direction: column;
+  align-items: center;
   gap: 8px;
   font-size: 14px;
   line-height: 20px;
@@ -102,26 +104,27 @@
   background: var(--color-card, color-mix(in srgb, currentColor 3%, transparent));
 }
 
-.hkc-card-title {
-  font-size: 14px;
-  line-height: 20px;
+/* Issue #6: card headings are now the section headings (h2 elements), so
+   the rule is scoped under .hkc to outrank the generic 18px .hkc h2 rule. */
+.hkc .hkc-card-title {
+  font-size: 16px;
+  line-height: 24px;
   font-weight: 600;
 }
 
-.hkc-top-grid,
-.hkc-bottom-grid {
+/* Issue #6 monitoring grid: the two compact running-usage cards share row
+   one (balanced heights, no dead space beside a short table); the pool card
+   spans the full width below so pool rows lay out horizontally. */
+.hkc-monitor-grid {
   min-width: 0;
   display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
   gap: 16px;
   align-items: start;
 }
 
-.hkc-top-grid {
-  grid-template-columns: minmax(0, 4fr) minmax(0, 8fr);
-}
-
-.hkc-bottom-grid {
-  grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+.hkc-monitor-grid > .hkc-pool-card {
+  grid-column: 1 / -1;
 }
 
 .hkc-metric {
@@ -233,15 +236,13 @@
   gap: 12px;
 }
 
+/* Flat list rows: the pool card is the only bordered surface here — nested
+   bordered boxes added clutter without improving grouping (Issue #6). */
 .hkc-pool-row {
   min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 12px;
-  padding: 12px;
-  border: 1px solid var(--color-border, color-mix(in srgb, currentColor 18%, transparent));
-  border-radius: 8px;
-  background: color-mix(in srgb, currentColor 3%, transparent);
 }
 
 .hkc-pool-heading {
@@ -374,12 +375,6 @@
   overflow-wrap: break-word;
 }
 
-.hkc-field-label {
-  font-size: 14px;
-  line-height: 20px;
-  font-weight: 500;
-}
-
 .hkc input[type="number"],
 .hkc select,
 .hkc button {
@@ -406,6 +401,11 @@
 .hkc select {
   width: 100%;
   min-width: 0;
+}
+
+.hkc .hkc-language-field select {
+  width: auto;
+  min-width: 9rem;
 }
 
 /* The open option list is painted by the user agent on its default canvas,
@@ -488,6 +488,20 @@
   align-items: flex-start;
 }
 
+/* Issue #6: the consolidated restart callout — chip plus one sentence,
+   rendered once above the Capacity and Settings views. */
+.hkc-restart-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.hkc-restart-banner p {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+
 .hkc-load-state button {
   min-width: 120px;
 }
@@ -527,8 +541,7 @@
     padding: 20px;
   }
 
-  .hkc-top-grid,
-  .hkc-bottom-grid {
+  .hkc-monitor-grid {
     grid-template-columns: minmax(0, 1fr);
   }
 
@@ -602,8 +615,7 @@
     max-width: 1440px;
   }
 
-  .hkc-top-grid,
-  .hkc-bottom-grid {
+  .hkc-monitor-grid {
     gap: 24px;
   }
 }

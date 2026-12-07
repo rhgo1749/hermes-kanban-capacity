@@ -117,6 +117,10 @@ function buttonByText(label) {
   return [...document.querySelectorAll('button')].find(button => button.textContent === label);
 }
 
+async function openTab(label) {
+  await act(async () => buttonByText(label).dispatchEvent(new window.MouseEvent('click', { bubbles: true })));
+}
+
 async function mount(options = {}) {
   if (!options.preserveStorage) window.localStorage.clear();
   const { Component, apiCalls } = setupEnvironment(options);
@@ -206,15 +210,41 @@ async function runTests() {
     assert(document.body.textContent.includes('tester-1'));
     assert(document.body.textContent.includes('3 waiting for a worker'), 'Queue backlog is surfaced');
     assert(document.body.textContent.includes('Waiting'), 'Per-profile waiting column');
+    assert(document.body.textContent.includes('bound concurrent workers on host hardware'), 'local pool states the resource it bounds');
+    assert(document.body.textContent.includes('bound API quota and cost'), 'cloud pool states the resource it bounds');
+    assert(document.body.textContent.includes('Restart required'));
+    const profileCapCell = document.querySelector('.hkc-profile-cap');
+    assert(profileCapCell && profileCapCell.textContent.includes('Restart required')
+      && !profileCapCell.textContent.includes('Effective unavailable'),
+      'profile cap cell states restart without a duplicate unknown chip');
+    assert(document.body.textContent.includes('Saved: 5'));
+    assert(document.body.textContent.includes('Enforcement verified — 1 live gateway adapter(s)'), 'pool badge from live markers');
+    assert(!document.body.textContent.includes('Live · next claim'), 'the fabricated live-claim chip is gone');
+    // Issue #6: one heading per monitoring card, and one consolidated
+    // restart callout instead of a helper paragraph repeated per card.
+    assert.deepStrictEqual(
+      [...document.querySelectorAll('h2')].map(heading => heading.textContent),
+      ['Global running usage', 'Per-profile running usage', 'Worker pool usage'],
+      'Monitoring cards carry a single heading each; settings live in their own tab'
+    );
+    assert.strictEqual(document.querySelectorAll('h3').length, 0, 'no nested card-title headings shadow the section headings');
+    const banner = document.querySelector('.hkc-restart-banner');
+    assert(banner, 'the consolidated restart callout renders once');
+    assert(banner.textContent.includes('Global concurrency limit')
+      && banner.textContent.includes('Stale reclaim timeout (seconds)'),
+      'the callout names the restart-gated saved values');
+    assert(!banner.textContent.includes('worker pool capacity'), 'adapter-governed pool keys stay out of the callout');
+    assert(!document.body.textContent.includes('A Gateway restart is required for this saved value to apply.'),
+      'the repeated per-card helper paragraph is gone');
+    // Issue #6: configuration moved to its own tab; the setting-row
+    // contracts hold inside the Settings view.
+    await openTab('Settings');
     assert(document.body.textContent.includes('Per-board concurrency cap'), 'max_spawn is a per-board concurrency cap, not a per-tick budget (Core _tick_spawn_budget docstring)');
     assert(document.body.textContent.includes('NOT a per-tick batch size'), 'spawn hint negates the per-tick misreading');
     assert(document.body.textContent.includes('across every board on this host'), 'global cap hint says host-level across boards, not profiles');
-    assert(document.body.textContent.includes('bound concurrent workers on host hardware'), 'local pool states the resource it bounds');
-    assert(document.body.textContent.includes('bound API quota and cost'), 'cloud pool states the resource it bounds');
     assert(document.body.textContent.includes('Local worker pool capacity') && document.body.textContent.includes('Cloud worker pool capacity'),
       'pool setting titles name the backend each pool guards');
     assert(document.body.textContent.includes('Effective unavailable'));
-    assert(document.body.textContent.includes('Restart required'));
     // Redundant-unknown rule: a boot-loaded row whose restart chip already
     // states "saved is not live" must not also carry an unknown-effective
     // chip; an unverified pool row (restart_required null) keeps it alone.
@@ -228,18 +258,6 @@ async function runTests() {
       .find(card => card.querySelector('.hkc-key') && card.querySelector('.hkc-key').textContent.includes('worker_resources'));
     assert(poolSettingRow && poolSettingRow.textContent.includes('Effective unavailable'),
       'unverified pool row keeps the only uncertainty chip');
-    const profileCapCell = document.querySelector('.hkc-profile-cap');
-    assert(profileCapCell && profileCapCell.textContent.includes('Restart required')
-      && !profileCapCell.textContent.includes('Effective unavailable'),
-      'profile cap cell states restart without a duplicate unknown chip');
-    assert(document.body.textContent.includes('Saved: 5'));
-    assert(document.body.textContent.includes('Enforcement verified — 1 live gateway adapter(s)'), 'pool badge from live markers');
-    assert(!document.body.textContent.includes('Live · next claim'), 'the fabricated live-claim chip is gone');
-    assert.deepStrictEqual(
-      [...document.querySelectorAll('h2')].map(heading => heading.textContent),
-      ['Global running usage', 'Worker pool usage', 'Per-profile running usage', 'Settings'],
-      'Usage groups precede editable settings in the approved hierarchy'
-    );
 
     // Explicit locale selection re-renders immediately and persists, without an API request.
     const selector = document.querySelector('#hkc-language');
@@ -362,6 +380,9 @@ async function runTests() {
     assert(document.body.textContent.includes('No worker resource pools configured.'));
     assert(document.body.textContent.includes('No profiles are currently running.'));
     assert(!document.body.textContent.includes('0 / 0'));
+    // Issue #6: with no pool rows rendered, the config-declared purpose
+    // hints live on the Settings tab rows.
+    await openTab('Settings');
     assert(document.body.textContent.includes('bound concurrent workers on host hardware'),
       'pool purpose hint survives unavailable usage via the config-declared backend');
     assert(document.body.textContent.includes('bound API quota and cost'),
@@ -382,15 +403,16 @@ async function runTests() {
     });
     const bootFresh = await mount({ fetchJSON: async () => bootFreshPayload });
     {
+      const freshProfileCap = document.querySelector('.hkc-profile-cap');
+      assert(freshProfileCap && !freshProfileCap.textContent.includes('Restart required')
+        && !freshProfileCap.textContent.includes('Effective unavailable'),
+        'boot-applied profile cap cell carries no status chips');
+      await openTab('Settings');
       const globalRow = [...document.querySelectorAll('.hkc-setting-card')]
         .find(card => card.querySelector('.hkc-key') && card.querySelector('.hkc-key').textContent === 'kanban.max_in_progress');
       assert(globalRow.textContent.includes('Effective: 16'), 'boot-applied row publishes the observed effective value');
       assert(!globalRow.textContent.includes('Restart required'), 'boot-applied row drops the stale restart claim');
       assert(!globalRow.textContent.includes('Effective unavailable'), 'boot-applied row carries no unknown chip');
-      const freshProfileCap = document.querySelector('.hkc-profile-cap');
-      assert(freshProfileCap && !freshProfileCap.textContent.includes('Restart required')
-        && !freshProfileCap.textContent.includes('Effective unavailable'),
-        'boot-applied profile cap cell carries no status chips');
     }
     await unmount(bootFresh.root);
 
@@ -403,8 +425,10 @@ async function runTests() {
     const unconfiguredPool = await mount({ fetchJSON: async () => unconfiguredPoolPayload });
     assert(document.body.textContent.includes('0 used; capacity unavailable'));
     assert(document.body.textContent.includes('Saved: Unset'));
-    assert(document.body.textContent.includes('Effective unavailable'));
     assert(!document.body.textContent.includes('0 / 0'));
+    await openTab('Settings');
+    assert(document.body.textContent.includes('Effective unavailable'),
+      'the unverified pool settings row keeps the only uncertainty chip');
     await unmount(unconfiguredPool.root);
 
     const zeroCapacityPayload = makePayload();
@@ -453,6 +477,7 @@ async function runTests() {
         return JSON.parse(JSON.stringify(current));
       },
     });
+    await openTab('Settings');
     const input = document.querySelector('input[aria-label="New value for Local worker pool capacity"]');
     const save = buttonByLabel('Save Local worker pool capacity');
     assert(input && save);
@@ -497,6 +522,7 @@ async function runTests() {
         return JSON.parse(JSON.stringify(current));
       },
     });
+    await openTab('Settings');
     assert(document.body.textContent.includes('Dispatch interval (seconds)'));
     assert(document.body.textContent.includes('Consecutive failure limit'));
     assert(document.body.textContent.includes('Stale reclaim timeout (seconds)'));
@@ -530,6 +556,7 @@ async function runTests() {
         return makePayload();
       },
     });
+    await openTab('Settings');
     const input = document.querySelector('input[aria-label="New value for Global concurrency limit"]');
     const save = buttonByLabel('Save Global concurrency limit');
     const otherInput = document.querySelector('input[aria-label="New value for Per-profile concurrency limit"]');
@@ -578,6 +605,7 @@ async function runTests() {
         return makePayload();
       },
     });
+    await openTab('Settings');
     const input = document.querySelector('input[aria-label="New value for Global concurrency limit"]');
     const save = buttonByLabel('Save Global concurrency limit');
     await act(async () => setInputValue(input, '4'));
@@ -668,8 +696,10 @@ async function runTests() {
         );
       }
     }
-    assert(cssCode.includes('grid-template-columns: minmax(0, 4fr) minmax(0, 8fr)'));
-    assert(cssCode.includes('grid-template-columns: minmax(0, 5fr) minmax(0, 7fr)'));
+    assert(cssCode.includes('grid-template-columns: minmax(0, 2fr) minmax(0, 3fr)'));
+    assert(/\.hkc-monitor-grid\s*>\s*\.hkc-pool-card\s*\{[^}]*grid-column:\s*1\s*\/\s*-1/.test(cssCode),
+      'the pool card spans the full monitoring grid width');
+    assert(!cssCode.includes('hkc-bottom-grid'), 'the settings-adjacent bottom grid is gone');
     assert(cssCode.includes('outline: 2px solid currentColor'));
     assert(cssCode.includes('outline-offset: 2px'));
     assert(cssCode.includes('min-height: 44px'));
@@ -875,6 +905,7 @@ async function runTests() {
     // 3) Per-key input floors: the stale timeout input accepts 0 with the
     //    zero-floor hint; every other key keeps min=1 and the 1-floor hint.
     const floorMounted = await mount({ hostLocale: 'en-US' });
+    await openTab('Settings');
     const staleInput = document.querySelector('input[aria-label="New value for Stale reclaim timeout (seconds)"]');
     assert.strictEqual(staleInput.getAttribute('min'), '0', 'stale timeout input accepts 0');
     const staleHint = document.getElementById(staleInput.getAttribute('aria-describedby').split(' ')[0]);
@@ -919,6 +950,12 @@ async function runTests() {
       'banner keeps the server text in technical details');
     await act(async () => buttonByText('Capacity').dispatchEvent(new window.MouseEvent('click', { bubbles: true })));
     assert(buttonByLabel('Retry loading limits'), 'refresh aria-label follows the active tab');
+    // Issue #6: the Settings tab shares the limits refresh with Capacity.
+    await openTab('Settings');
+    const limitsBeforeSettingsRefresh = refreshCalls.length;
+    await act(async () => buttonByLabel('Retry loading limits').dispatchEvent(new window.MouseEvent('click', { bubbles: true })));
+    assert.strictEqual(refreshCalls.length, limitsBeforeSettingsRefresh + 1, 'Settings-tab refresh reloads /limits');
+    assert.strictEqual(refreshCalls[refreshCalls.length - 1], API, 'Settings-tab refresh hits the limits endpoint');
     await unmount(refreshMounted.root);
 
     // 5) Semantic chip tones render from observed state, and the CSS rules
@@ -958,6 +995,52 @@ async function runTests() {
     await unmount(usageMounted.root);
 
     console.log('Issue #5 review regressions (tab specificity, refresh routing, input floors, tones, copy) passed.');
+  }
+
+  // Issue #6 regressions: the tab strip separation, the callout lifecycle,
+  // placeholder current values, and the balanced-grid CSS contracts.
+  {
+    const { root } = await mount({ hostLocale: 'en-US' });
+    const tabs = [...document.querySelectorAll('[role="tab"]')];
+    assert.deepStrictEqual(tabs.map(tab => tab.textContent), ['Capacity', 'Usage', 'Settings'],
+      'the tab strip offers Capacity, Usage and Settings');
+    assert(!document.querySelector('.hkc-setting-card'), 'settings rows never render inside the monitoring view');
+    assert(document.querySelector('.hkc-monitor-grid'), 'the monitoring grid renders');
+    await unmount(root);
+
+    // The callout disappears when nothing is restart-gated.
+    const fresh = makePayload();
+    fresh.limits.forEach(entry => { entry.restart_required = false; });
+    const freshMounted = await mount({ fetchJSON: async () => fresh });
+    assert(!document.querySelector('.hkc-restart-banner'), 'no callout without restart-gated values');
+    await unmount(freshMounted.root);
+
+    // Settings tab: one heading, placeholder current values, no repeated
+    // boilerplate labels; switching back restores the monitoring-only view.
+    const settingsMounted = await mount({ hostLocale: 'en-US' });
+    await openTab('Settings');
+    assert.deepStrictEqual(
+      [...document.querySelectorAll('h2')].map(heading => heading.textContent),
+      ['Settings'], 'the settings view carries exactly one heading');
+    const settingsTabButton = [...document.querySelectorAll('[role="tab"]')]
+      .find(tab => tab.textContent === 'Settings');
+    assert.strictEqual(settingsTabButton.getAttribute('aria-selected'), 'true', 'the active tab is marked');
+    const globalInput = document.querySelector('input[aria-label="New value for Global concurrency limit"]');
+    assert.strictEqual(globalInput.getAttribute('placeholder'), '16', 'the input shows the saved value as a placeholder');
+    assert.strictEqual(globalInput.value, '', 'the placeholder never pre-fills the value');
+    const poolInput = document.querySelector('input[aria-label="New value for Local worker pool capacity"]');
+    assert.strictEqual(poolInput.getAttribute('placeholder'), '5', 'pool rows show their saved value too');
+    assert.strictEqual(document.querySelectorAll('.hkc-setting-card label').length, 0, 'repeated field labels are gone');
+    assert(!document.body.textContent.includes('Configuration key'), 'the repeated configuration-key label is gone');
+    await openTab('Capacity');
+    assert(!document.querySelector('.hkc-setting-card'), 'switching back restores the monitoring-only view');
+    await unmount(settingsMounted.root);
+
+    // Grid contracts: balanced first row, full-width pool row, flat pool rows.
+    assert(cssCode.includes('grid-template-columns: minmax(0, 2fr) minmax(0, 3fr)'));
+    assert(/\.hkc-monitor-grid\s*>\s*\.hkc-pool-card\s*\{[^}]*grid-column:\s*1\s*\/\s*-1/.test(cssCode));
+    assert(!/\.hkc-pool-row\s*\{[^}]*border:\s*1px/.test(cssCode), 'pool rows are flat list rows, not nested bordered cards');
+    console.log('Issue #6 IA regressions (tab separation, callout lifecycle, placeholders, grid) passed.');
   }
 
   console.log('ALL kanban-capacity UI real React tests PASSED.');

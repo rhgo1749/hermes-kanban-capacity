@@ -3,7 +3,7 @@
   "label": "kanban-capacity",
   "description": "Worker concurrency caps: used-vs-capacity, saved-vs-effective, restart_required labelling.",
   "icon": "Gauge",
-  "version": "0.10.0",
+  "version": "0.11.0",
   "tab": {
     "path": "/hermes-kanban-capacity",
     "position": "end"
