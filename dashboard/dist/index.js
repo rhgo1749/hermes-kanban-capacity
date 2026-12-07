@@ -1339,11 +1339,14 @@
             }))),
           h("button", {
             type: "button",
-            onClick: view === "usage" ? refreshActive : load,
+            onClick: refreshActive,
             disabled: loading || usageLoading,
             "aria-label": t(view === "usage" ? "retryUsage" : "retryLoad"),
           }, loading || usageLoading ? t("refreshing") : t("refresh")))),
       localeFeedback ? h("p", { className: "hkc-helper hkc-locale-feedback", role: "status", "aria-live": "polite" }, t(localeFeedback)) : null,
+      view === "usage" && usageError && usageEnvelope ? h("div", { className: "hkc-warning", role: "alert" },
+        h("p", null, t("staleRefresh")),
+        h(TechnicalDetails, { error: usageError, label: t("technicalDetails") })) : null,
       view === "usage"
         ? h(UsageReport, { t: t, envelope: usageEnvelope, loading: usageLoading, onRetry: loadUsage })
         : null,
@@ -1425,7 +1428,6 @@
                       t: t,
                       keyLabel: t("settingsKey"),
                       newValueLabel: t("newValue"),
-                      hint: t("inputHint"),
                       savedLabel: savedLabel,
                       effectiveLabel: effectiveLabel,
                       effectiveUnavailable: effectiveUnavailable,

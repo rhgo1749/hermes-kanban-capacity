@@ -138,7 +138,7 @@
   line-height: 36px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }
 
 .hkc-gauge {
@@ -431,6 +431,7 @@
 .hkc button:disabled {
   cursor: not-allowed;
   background: color-mix(in srgb, currentColor 4%, transparent);
+  color: var(--color-muted-foreground, color-mix(in srgb, currentColor 55%, transparent));
 }
 
 .hkc button:focus-visible,
@@ -618,7 +619,10 @@
   max-width: 100%;
 }
 
-.hkc-tab {
+/* Scoped under .hkc so these rules outrank the shared .hkc button control
+   rule (0,1,1) and .hkc button:hover:not(:disabled) (0,3,1); a bare .hkc-tab
+   (0,1,0) loses and the tab renders as a bordered 44px button instead. */
+.hkc .hkc-tab {
   border: 0;
   background: transparent;
   border-radius: 8px;
@@ -628,11 +632,14 @@
   color: inherit;
 }
 
-.hkc-tab:hover:not(:disabled) {
+.hkc .hkc-tab:hover:not(:disabled) {
   background: color-mix(in srgb, currentColor 8%, transparent);
 }
 
-.hkc-tab-active {
+/* The hover companion keeps the active background winning while hovered:
+   (0,4,0) would otherwise tie with .hkc .hkc-tab:hover and lose on order. */
+.hkc .hkc-tab-active,
+.hkc .hkc-tab-active:hover:not(:disabled) {
   font-weight: 700;
   background: color-mix(in srgb, currentColor 12%, transparent);
   text-decoration: underline;
@@ -666,10 +673,6 @@
   text-transform: uppercase;
   letter-spacing: 0.04em;
   opacity: 0.75;
-}
-
-.hkc-usage-head .hkc-usage-numeric {
-  opacity: 1;
 }
 
 .hkc-usage-numeric {
