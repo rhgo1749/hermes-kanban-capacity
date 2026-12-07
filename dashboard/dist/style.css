@@ -668,16 +668,27 @@
 .hkc-usage-table {
   display: flex;
   flex-direction: column;
-  gap: 6px;
   overflow-x: auto;
 }
 
+/* Row ruling: the usage tables share the profile table's separator
+   language — one low-contrast rule per row so a long model name and the
+   right-aligned numbers stay visually connected across the row. The head
+   is a usage row too, so it caps the columns with the same rule; the last
+   row drops its trailing rule. Row spacing comes from the row padding,
+   never from a table-level gap (that would double the rhythm). */
 .hkc-usage-row {
   display: grid;
   grid-template-columns: var(--hkc-usage-tracks);
   gap: 12px;
   align-items: baseline;
   min-width: 480px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--color-border, color-mix(in srgb, currentColor 18%, transparent));
+}
+
+.hkc-usage-row:last-child {
+  border-bottom: 0;
 }
 
 .hkc-usage-head {
