@@ -681,14 +681,28 @@
   display: grid;
   grid-template-columns: var(--hkc-usage-tracks);
   gap: 12px;
-  align-items: baseline;
+  align-items: stretch;
   min-width: 480px;
-  padding: 8px 0;
   border-bottom: 1px solid var(--color-border, color-mix(in srgb, currentColor 18%, transparent));
 }
 
 .hkc-usage-row:last-child {
   border-bottom: 0;
+}
+
+/* Column ruling (operator feedback: READ and WRITE merged across columns):
+   every cell after the first carries a vertical separator, centered between
+   the 12px grid gap and 12px of cell padding. The vertical rhythm lives on
+   the cells — not the row — and rows stretch their cells, so each column
+   rule spans the full row height and meets the row rules at the corners
+   like a real grid. */
+.hkc-usage-row > span {
+  padding: 8px 0;
+}
+
+.hkc-usage-row > span + span {
+  border-left: 1px solid var(--color-border, color-mix(in srgb, currentColor 18%, transparent));
+  padding-left: 12px;
 }
 
 .hkc-usage-head {

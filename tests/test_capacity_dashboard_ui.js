@@ -1053,7 +1053,13 @@ async function runTests() {
       'the last usage row drops the trailing rule');
     assert(!/\.hkc-usage-table\s*\{[^}]*gap:/.test(cssCode),
       'row spacing comes from row padding, not a table-level gap');
-    console.log('Usage-table row ruling passed.');
+    // Column ruling: adjacent right-aligned numbers merge without vertical
+    // boundaries; every cell after the first carries a full-height rule.
+    assert(/\.hkc-usage-row > span \+ span\s*\{[^}]*border-left:\s*1px solid var\(--color-border/.test(cssCode),
+      'usage-table columns carry vertical separators after the first column');
+    assert(/\.hkc-usage-row\s*\{[^}]*align-items:\s*stretch/.test(cssCode),
+      'stretched cells let column separators span the full row height');
+    console.log('Usage-table row and column ruling passed.');
   }
 
   console.log('ALL kanban-capacity UI real React tests PASSED.');
