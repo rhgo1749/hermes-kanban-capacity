@@ -460,6 +460,101 @@ async function runTests() {
     console.log('Empty, partial and unavailable usage rendering passed.');
   }
 
+  // Issue #15 — live-cap regime (v0.23.6+): the three concurrency caps carry
+  // neither a restart claim nor an unknown chip, the consolidated callout
+  // names only the still-boot-loaded timing keys, and save outcomes key on
+  // the key class plus the payload's regime flag — never the pool copy on a
+  // global key, never a restart claim on a live cap.
+  {
+    const livePayload = makePayload();
+    livePayload.live_caps = true;
+    for (const row of livePayload.limits) {
+      if (['kanban.max_in_progress', 'kanban.max_in_progress_per_profile', 'kanban.max_spawn'].includes(row.key)) {
+        row.effective = row.saved;
+        row.restart_required = false;
+        row.reason = 'live-cap: re-read every dispatcher tick';
+      }
+    }
+    livePayload.usage.total.capacity_effective = livePayload.usage.total.capacity;
+    livePayload.usage.total.restart_required = false;
+    livePayload.usage.per_profile.forEach(row => {
+      row.capacity_effective = row.capacity;
+      row.restart_required = false;
+    });
+    const liveMounted = await mount({ hostLocale: 'en-US', fetchJSON: async () => livePayload });
+    assert(document.body.textContent.includes('Effective: 16'),
+      'live cap publishes the saved value as effective');
+    const liveProfileCap = document.querySelector('.hkc-profile-cap');
+    assert(liveProfileCap && !liveProfileCap.textContent.includes('Restart required')
+      && !liveProfileCap.textContent.includes('Effective unavailable'),
+      'live-regime profile cap cell carries no status chips');
+    const liveBanner = document.querySelector('.hkc-restart-banner');
+    assert(liveBanner, 'the callout still renders for the boot-loaded timing keys');
+    assert(liveBanner.textContent.includes('Dispatch interval (seconds)')
+      && liveBanner.textContent.includes('Consecutive failure limit')
+      && liveBanner.textContent.includes('Stale reclaim timeout (seconds)'),
+      'the callout names the still-boot-loaded timing keys');
+    assert(!liveBanner.textContent.includes('Global concurrency limit')
+      && !liveBanner.textContent.includes('Per-board concurrency cap'),
+      'live caps never enter the restart callout');
+    await openTab('Settings');
+    const capRow = [...document.querySelectorAll('.hkc-setting-card')]
+      .find(card => card.querySelector('.hkc-key')
+        && card.querySelector('.hkc-key').textContent === 'kanban.max_in_progress');
+    assert(capRow.textContent.includes('Effective: 16'), 'live cap row publishes the effective value');
+    assert(!capRow.textContent.includes('Restart required'), 'live cap row drops the restart claim');
+    assert(!capRow.textContent.includes('Effective unavailable'), 'live cap row carries no unknown chip');
+    const timingRow = [...document.querySelectorAll('.hkc-setting-card')]
+      .find(card => card.querySelector('.hkc-key')
+        && card.querySelector('.hkc-key').textContent === 'kanban.failure_limit');
+    assert(timingRow.textContent.includes('Restart required'),
+      'timing keys stay restart-gated in the live regime');
+    await unmount(liveMounted.root);
+
+    // Save outcomes per key class under the live flag: cap -> per-tick
+    // application, timing key -> restart, pool key -> adapter copy.
+    let current = livePayload;
+    const savedMount = await mount({
+      hostLocale: 'en-US',
+      fetchJSON: async (_url, init) => {
+        if (init && init.method === 'PATCH') {
+          const body = JSON.parse(init.body);
+          const row = current.limits.find(entry => entry.key === body.key);
+          if (row) {
+            row.saved = body.value;
+            if (row.effective !== null && row.effective !== undefined) row.effective = body.value;
+          }
+          return { ok: true };
+        }
+        return JSON.parse(JSON.stringify(current));
+      },
+    });
+    await openTab('Settings');
+    const capInput = document.querySelector('input[aria-label="New value for Global concurrency limit"]');
+    const capSave = buttonByLabel('Save Global concurrency limit');
+    await act(async () => setInputValue(capInput, '20'));
+    await act(async () => capSave.dispatchEvent(new window.MouseEvent('click', { bubbles: true })));
+    assert(document.body.textContent.includes(
+      'Saved. Core re-reads this cap on every dispatcher tick and applies it without a Gateway restart.'),
+      'a live-regime cap save announces per-tick application');
+    assert(!document.body.textContent.includes('Saved to config. Enforcement requires a gateway-side adapter'),
+      'pool adapter copy never leaks onto a global cap save');
+    const timingInput = document.querySelector('input[aria-label="New value for Consecutive failure limit"]');
+    const timingSave = buttonByLabel('Save Consecutive failure limit');
+    await act(async () => setInputValue(timingInput, '4'));
+    await act(async () => timingSave.dispatchEvent(new window.MouseEvent('click', { bubbles: true })));
+    assert(document.body.textContent.includes('Saved. A Gateway restart is required for this value to apply.'),
+      'a timing-key save still announces the restart');
+    const poolInput = document.querySelector('input[aria-label="New value for Local worker pool capacity"]');
+    const poolSave = buttonByLabel('Save Local worker pool capacity');
+    await act(async () => setInputValue(poolInput, '6'));
+    await act(async () => poolSave.dispatchEvent(new window.MouseEvent('click', { bubbles: true })));
+    assert(document.body.textContent.includes('Saved to config. Enforcement requires a gateway-side adapter'),
+      'a pool save keeps the adapter copy');
+    await unmount(savedMount.root);
+    console.log('Issue #15 live-cap regime rendering and per-class save outcomes passed.');
+  }
+
   // Per-setting validation, canonical one-key PATCH, outcome message and API boundary.
   {
     let current = makePayload();

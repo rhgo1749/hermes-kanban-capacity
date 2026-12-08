@@ -23,13 +23,17 @@ jobs:
         with:
           python-version-file: .python-version
       # Stock (unmodified) official Hermes Agent v0.23.6. Bump this pin only
-      # together with a compatibility note in the owning PR.
+      # together with a compatibility note in the owning PR. fetch-tags keeps
+      # the pinned tag reachable so the checkout resolves its version
+      # identity (the regime gate is version-proven; a tagless shallow
+      # checkout reports "unknown" and the plugin fails closed).
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           repository: NousResearch/hermes-agent
           ref: a6d60eda2aa6d0bf59189a79647ca8e35600a141 # tag v0.23.6
           path: hermes-agent
           fetch-depth: 1
+          fetch-tags: true
           persist-credentials: false
       - name: Install pinned Hermes checkout and dev extras (uv, upstream-owned overrides)
         run: |

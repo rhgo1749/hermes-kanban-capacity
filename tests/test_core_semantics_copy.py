@@ -83,3 +83,32 @@ def test_english_hint_states_running_contribution_and_host_aggregation():
     assert "not a per-tick" in spawn_hint, spawn_hint
     global_hint = _locale_strings("globalHint")[0].lower()
     assert "host" in global_hint, global_hint
+
+
+def test_core_per_tick_cap_reread_covers_exactly_the_three_caps():
+    """Tripwire for the live-cap regime (introduced in Hermes Agent v0.23.6,
+    core commit e1040f3c07; NousResearch/hermes-agent#162108, issue #15):
+    when the baseline under test re-reads concurrency caps every
+    dispatcher tick, the parser table must cover EXACTLY the three keys the
+    plugin labels live; when it does not, the attribute must stay absent so
+    the boot-loaded labelling remains the only regime. Test-only dependency
+    against the checked-out Core, never imported by shipped code."""
+    from gateway import kanban_watchers_dispatcher as kwd
+
+    parsers = getattr(kwd, "_LIVE_CAP_PARSERS", None)
+    if parsers is None:
+        assert not hasattr(kwd._KanbanDispatcher, "refresh_caps"), (
+            "the dispatcher refreshes caps without the parser table; "
+            "re-verify the live-cap regime before trusting either side"
+        )
+        return
+    assert set(parsers) == {"max_spawn", "max_in_progress", "max_in_progress_per_profile"}
+    assert hasattr(kwd._KanbanDispatcher, "refresh_caps")
+
+
+def test_live_cap_save_note_names_the_tick_in_every_locale():
+    # The post-save note for a live-cap core must describe the per-tick
+    # application (the regime the note exists for); a regression toward
+    # restart or pool copy fails the jsdom render pin and this locale pin.
+    for note in _locale_strings("saveLiveCapSuccess"):
+        assert _contains_any(note, ("tick", "틱", "ティック")), note
