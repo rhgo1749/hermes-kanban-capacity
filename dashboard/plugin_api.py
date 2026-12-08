@@ -29,13 +29,24 @@ Two independent enforcement layers must never be conflated:
    from saved YAML or raw process counts; local/cloud pools may deliberately
    share assignee globs and are split by backend classification, not by
    summing to the global cap.
-2. Core gateway boot-loaded ``_DispatcherSettings``
-   (``gateway/kanban_watchers_dispatcher.py``): ``kanban.max_in_progress``,
-   ``kanban.max_in_progress_per_profile`` and ``kanban.max_spawn`` are read
-   once at boot. There is NO public seam that exposes the live boot-loaded
-   values (verified negative), so ``effective`` is honestly reported as
-   ``null`` with a reason and ``restart_required = true``. The effective value
-   is never fabricated from the saved YAML.
+2. Core gateway dispatcher settings
+   (``gateway/kanban_watchers_dispatcher.py``). The three concurrency caps
+   changed regime in Hermes Agent v0.23.6 (core commit e1040f3c07, tracked
+   as NousResearch/hermes-agent#162108; v1.0.0 inherits it): the dispatcher
+   re-reads ``kanban.max_in_progress``, ``kanban.max_in_progress_per_profile``
+   and ``kanban.max_spawn`` on every tick (``_KanbanDispatcher.refresh_caps``
+   consuming ``_LIVE_CAP_PARSERS``), so a saved cap is enforced from the next
+   tick on without a gateway restart. ``_live_caps_supported`` gates which
+   regime the RUNNING core has and fails closed to the boot-loaded regime on
+   any unknown identity: v0.23.6+ publishes the saved cap as ``effective``
+   with ``restart_required = false``; the supported floor (v0.23.5)
+   boot-loads all six keys once and there is NO public seam to the
+   boot-loaded values (verified negative), so ``effective`` stays ``null``
+   with ``restart_required = true`` unless the dispatcher lock holder's boot
+   copy proves identical to the saved section (the ``boot_fresh``
+   observation). The three dispatcher-timing keys stay boot-loaded in every
+   supported version. An effective value is never fabricated from the saved
+   YAML in either regime.
 
 Writes go only through the public ``hermes_cli.config.save_config``
 writer (``merge_existing=True``), which acquires Core's config lock, enforces
@@ -70,10 +81,12 @@ router = APIRouter()
 # Whitelist + per-key semantics (Issue #60 binding decisions)
 # ---------------------------------------------------------------------------
 
-#: Boot-loaded core gateway caps: saved != effective until restart, and no
-#: public seam exposes the effective boot values -> effective reported null.
-#: The three dispatcher-timing keys join the three concurrency caps: all six
-#: land in the same boot-loaded ``_DispatcherSettings``.
+#: Core gateway dispatcher keys. Under Hermes Agent < v0.23.6 all six land in
+#: the boot-loaded ``_DispatcherSettings`` and saved != effective until a
+#: restart; v0.23.6+ re-reads the three concurrency caps every dispatcher
+#: tick (``_LIVE_CAP_PARSERS`` consumed by ``_KanbanDispatcher.refresh_caps``,
+#: NousResearch/hermes-agent#162108) while the three timing keys stay
+#: boot-loaded. ``_live_caps_supported`` decides which regime applies.
 GLOBAL_LIMIT_KEYS: tuple[str, ...] = (
     "kanban.max_in_progress",
     "kanban.max_in_progress_per_profile",
@@ -82,6 +95,21 @@ GLOBAL_LIMIT_KEYS: tuple[str, ...] = (
     "kanban.failure_limit",
     "kanban.dispatch_stale_timeout_seconds",
 )
+
+#: The three concurrency caps a v0.23.6+ dispatcher re-reads every tick.
+#: Exactly the keys of Core's ``_LIVE_CAP_PARSERS`` — the timing keys are
+#: deliberately absent (they need a restart in every supported version).
+LIVE_CAP_KEYS: frozenset = frozenset({
+    "kanban.max_in_progress",
+    "kanban.max_in_progress_per_profile",
+    "kanban.max_spawn",
+})
+
+#: Minimum running-core version with the per-tick cap re-read: introduced in
+#: Hermes Agent v0.23.6 (core commit e1040f3c07, 2026-11-12; tracked as
+#: NousResearch/hermes-agent#162108). v0.23.5 — the plugin's compatibility
+#: floor — still boot-loads the caps, so the boundary is the floor + 1.
+LIVE_CAP_MIN_VERSION = "0.23.6"
 
 #: Per-key minimums for whitelisted writes. ``dispatch_stale_timeout_seconds``
 #: is the only key where 0 is a meaningful value (Core: "0 disables stale
@@ -96,6 +124,14 @@ BOOT_LOADED_REASON = (
     "(gateway/kanban_watchers_dispatcher.py); no public seam exposes the live "
     "boot-loaded value, so effective is unknown here and a gateway restart is "
     "required before the saved value takes effect"
+)
+
+LIVE_CAP_REASON = (
+    "core gateway re-reads this cap on every dispatcher tick "
+    "(gateway/kanban_watchers_dispatcher.py, _KanbanDispatcher.refresh_caps; "
+    "Hermes Agent v0.23.6+, NousResearch/hermes-agent#162108), so the saved "
+    "value is enforced from the next tick on and no gateway restart is "
+    "required"
 )
 
 POOL_EFFECTIVE_VERIFIED_REASON = (
@@ -114,6 +150,28 @@ POOL_ENFORCEMENT_REASON = (
     "process cannot observe the gateway dispatcher, so effective is unknown "
     "here — see the pool enforcement status (docs/ENFORCEMENT_MARKER.md)"
 )
+
+
+def _live_caps_supported() -> bool:
+    """True when the RUNNING Hermes re-reads the concurrency caps every tick.
+
+    The live-cap regime is claimed only for a provable version
+    (``>= LIVE_CAP_MIN_VERSION``), judged with the same canonical comparator
+    that validates ``requires_hermes`` (``hermes_cli.plugins_manifest``).
+    Everything else fails CLOSED to the boot-loaded regime: an unknown or
+    non-version runtime identity, or any resolution failure, must never claim
+    a restart-free application the core does not perform — that would strand
+    an operator's edit behind a restart the UI denied.
+    """
+    try:
+        from hermes_cli.plugins_manifest import running_hermes_version, version_satisfies
+
+        current = running_hermes_version()
+        if not current or not current.strip().lstrip("v")[:1].isdigit():
+            return False  # "unknown" provenance or a non-version identity
+        return version_satisfies(f">={LIVE_CAP_MIN_VERSION}", current)
+    except Exception:
+        return False
 
 #: ``kanban.worker_resources.<existing-pool>.capacity`` — unknown pool names
 #: are rejected; a write must never CREATE a pool.
@@ -180,7 +238,8 @@ def _pool_limit_entry(
     }
 
 
-def _global_limit_entry(key: str, kanban: Mapping[str, Any], *, boot_fresh: bool = False) -> dict[str, Any]:
+def _global_limit_entry(key: str, kanban: Mapping[str, Any], *, boot_fresh: bool = False,
+                        live_caps: bool = False) -> dict[str, Any]:
     entry: dict[str, Any] = {
         "key": key,
         "saved": kanban.get(_short_key(key)),
@@ -190,7 +249,17 @@ def _global_limit_entry(key: str, kanban: Mapping[str, Any], *, boot_fresh: bool
         "reason": BOOT_LOADED_REASON,
         "restart_required": True,
     }
-    if boot_fresh:
+    if key in LIVE_CAP_KEYS and live_caps:
+        # Live-cap regime (source-verified): the dispatcher re-reads this cap
+        # every tick, so the saved value is what gets enforced from the next
+        # tick on — no restart claim and no boot-copy observation needed.
+        # Unset (None) keeps effective null: the boot meaning / derived
+        # default applies, never a fabricated number.
+        entry["reason"] = LIVE_CAP_REASON
+        entry["restart_required"] = False
+        if entry["saved"] is not None:
+            entry["effective"] = entry["saved"]
+    elif boot_fresh:
         # Observed, not fabricated: the process enforcing these caps loaded
         # this exact config file at boot and nothing has been written since,
         # so the boot-loaded value IS the saved value.
@@ -693,8 +762,17 @@ def get_limits() -> dict[str, Any]:
         boot_fresh = _dispatcher_boot_fresh(Path(kb.kanban_home()))
     except Exception:
         boot_fresh = False
+    # Regime gate (issue #15): v0.23.6+ re-reads the three concurrency caps
+    # every dispatcher tick; boot_fresh keeps deciding the boot-loaded timing
+    # keys in every regime. ``caps_ready`` is when the saved cap value is what
+    # gets enforced (live re-read from the next tick on, or a proven boot copy).
+    live_caps = _live_caps_supported()
+    caps_ready = live_caps or boot_fresh
 
-    entries = [_global_limit_entry(key, kanban, boot_fresh=boot_fresh) for key in GLOBAL_LIMIT_KEYS]
+    entries = [
+        _global_limit_entry(key, kanban, boot_fresh=boot_fresh, live_caps=live_caps)
+        for key in GLOBAL_LIMIT_KEYS
+    ]
     entries.extend(
         _pool_limit_entry(name, spec, enforcement_verified=enforcement["state"] == "verified")
         for name, spec in _pool_specs(kanban).items()
@@ -711,8 +789,8 @@ def get_limits() -> dict[str, Any]:
     try:
         total = _global_usage(current_board)
         total["capacity"] = kanban.get("max_in_progress")
-        total["capacity_effective"] = total["capacity"] if boot_fresh else None
-        total["restart_required"] = not boot_fresh
+        total["capacity_effective"] = total["capacity"] if caps_ready else None
+        total["restart_required"] = not caps_ready
         usage["total"] = total
     except Exception as exc:
         usage_errors.append(f"total usage unavailable: {type(exc).__name__}: {exc}")
@@ -724,8 +802,8 @@ def get_limits() -> dict[str, Any]:
                 "used": counts["used"],
                 "waiting": counts["waiting"],
                 "capacity": per_profile_cap,
-                "capacity_effective": per_profile_cap if boot_fresh else None,
-                "restart_required": not boot_fresh,
+                "capacity_effective": per_profile_cap if caps_ready else None,
+                "restart_required": not caps_ready,
             }
             for profile, counts in sorted(_per_profile_usage(current_board).items())
         ]
@@ -745,6 +823,12 @@ def get_limits() -> dict[str, Any]:
         "usage_errors": usage_errors,
         # Observed ONLY from gateway-side adapter markers, never from config.
         "enforcement": enforcement,
+        # The running core's cap regime (issue #15): true when the dispatcher
+        # re-reads the three concurrency caps every tick (Hermes >= v0.23.6),
+        # false when they are boot-loaded and a restart applies. Consumers
+        # (the dashboard save-note copy) branch on this, never on a single
+        # row's pre-write chip state.
+        "live_caps": live_caps,
     }
 
 
@@ -985,5 +1069,8 @@ def patch_limit(request: Request, payload: Any = Body(...)) -> dict[str, Any]:
         entry = _pool_limit_entry(match.group(1), spec,
                                   enforcement_verified=enf_state == "verified")
     else:
-        entry = _global_limit_entry(key, kanban)
+        # The post-write entry carries the running regime's semantics: a
+        # live-regime cap write is effective from the next tick (no restart);
+        # a boot-loaded regime still requires one.
+        entry = _global_limit_entry(key, kanban, live_caps=_live_caps_supported())
     return {"changed": True, "written_to": write_info["path"], "limit": entry}

@@ -10,6 +10,16 @@
   const API = "/api/plugins/hermes-kanban-capacity";
   const LOCALE_KEY = "hermes-kanban-capacity.locale";
   const GLOBAL_KEY = "kanban.max_in_progress";
+  // The concurrency caps a v0.23.6+ dispatcher re-reads every tick (the
+  // backend's LIVE_CAP_KEYS — pinned to Core's _LIVE_CAP_PARSERS by
+  // tests/test_core_semantics_copy.py and cross-checked against this list
+  // by tests/test_capacity_dashboard_plugin.py). The save-note copy picks
+  // per-tick vs restart wording from this class plus the payload regime.
+  const LIVE_CAP_KEYS = [
+    "kanban.max_in_progress",
+    "kanban.max_in_progress_per_profile",
+    "kanban.max_spawn",
+  ];
   const NATIVE_LANGUAGES = [
     { value: "ko", label: "한국어" },
     { value: "zh", label: "中文" },
@@ -44,7 +54,6 @@
       settingPoolCloud: "Cloud worker pool capacity",
       profile: "Profile",
       running: "Running",
-      savedBootCap: "Saved boot cap",
       used: "Used",
       capacity: "Capacity",
       unavailable: "Unavailable",
@@ -87,6 +96,7 @@
       validationDifferent: "Enter a value different from the saved value.",
       savePoolSuccess: "Saved to config. Enforcement requires a gateway-side adapter — see the enforcement status on the pool card.",
       saveRestartSuccess: "Saved. A Gateway restart is required for this value to apply.",
+      saveLiveCapSuccess: "Saved. Core re-reads this cap on every dispatcher tick and applies it without a Gateway restart.",
       saveErrorAuth: "Authentication is required to save this setting.",
       saveErrorForbidden: "The dashboard identity is not authorized to save this setting.",
       saveErrorManaged: "Configuration is externally managed, so this setting cannot be saved here.",
@@ -164,7 +174,6 @@
       settingPoolCloud: "클라우드 작업자 풀 용량",
       profile: "프로필",
       running: "실행 중",
-      savedBootCap: "저장된 시작 시 한도",
       used: "사용량",
       capacity: "용량",
       unavailable: "사용 불가",
@@ -207,6 +216,7 @@
       validationDifferent: "저장된 값과 다른 값을 입력하세요.",
       savePoolSuccess: "설정에 저장했습니다. 강제는 게이트웨이 측 어댑터가 필요합니다 — 풀 카드의 강제 상태를 확인하세요.",
       saveRestartSuccess: "저장했습니다. 이 값을 적용하려면 Gateway를 재시작해야 합니다.",
+      saveLiveCapSuccess: "저장했습니다. Core가 디스패처 틱마다 이 한도를 다시 읽어 Gateway 재시작 없이 적용합니다.",
       saveErrorAuth: "이 설정을 저장하려면 인증이 필요합니다.",
       saveErrorForbidden: "대시보드 신원에 이 설정을 저장할 권한이 없습니다.",
       saveErrorManaged: "설정이 외부에서 관리되므로 여기서 저장할 수 없습니다.",
@@ -284,7 +294,6 @@
       settingPoolCloud: "云端工作器池容量",
       profile: "配置档",
       running: "运行中",
-      savedBootCap: "已保存的启动上限",
       used: "已用",
       capacity: "容量",
       unavailable: "不可用",
@@ -327,6 +336,7 @@
       validationDifferent: "请输入与已保存值不同的值。",
       savePoolSuccess: "已保存到配置。强制执行需要网关侧适配器——请查看池卡片上的强制状态。",
       saveRestartSuccess: "已保存。需要重启 Gateway 才能应用此值。",
+      saveLiveCapSuccess: "已保存。Core 会在每个调度器 tick 重新读取此上限，无需重启 Gateway 即可应用。",
       saveErrorAuth: "保存此设置需要身份验证。",
       saveErrorForbidden: "当前仪表板身份无权保存此设置。",
       saveErrorManaged: "配置由外部管理，无法在此保存此设置。",
@@ -404,7 +414,6 @@
       settingPoolCloud: "クラウドワーカープール容量",
       profile: "プロファイル",
       running: "実行中",
-      savedBootCap: "保存済み起動時上限",
       used: "使用数",
       capacity: "容量",
       unavailable: "利用不可",
@@ -447,6 +456,7 @@
       validationDifferent: "保存済みの値とは異なる値を入力してください。",
       savePoolSuccess: "設定に保存しました。強制実行にはゲートウェイ側アダプターが必要です。プールカードの強制状態を確認してください。",
       saveRestartSuccess: "保存しました。この値を適用するには Gateway の再起動が必要です。",
+      saveLiveCapSuccess: "保存しました。Core がディスパッチャーのティックごとにこのキャップを読み取り、Gateway の再起動なしで適用されます。",
       saveErrorAuth: "この設定を保存するには認証が必要です。",
       saveErrorForbidden: "ダッシュボードの identity にはこの設定を保存する権限がありません。",
       saveErrorManaged: "設定は外部管理されているため、ここでは保存できません。",
@@ -1233,7 +1243,18 @@
         });
         setRowNotes(function (previous) {
           const next = Object.assign({}, previous);
-          next[key] = limit.restart_required ? "saveRestartSuccess" : "savePoolSuccess";
+          // The note describes what happens to the value JUST saved, keyed
+          // on the key class and the loaded payload's regime flag — never
+          // on the pre-save row's chip state: a boot-fresh cap row in the
+          // boot-loaded regime would otherwise mislabel the note (the write
+          // itself re-arms the restart requirement), pool copy must not leak
+          // onto global keys, and the timing keys stay restart-worded in
+          // every regime (they are boot-loaded even on a live-cap core).
+          const isPoolKey = key.indexOf("kanban.worker_resources.") === 0;
+          const isLiveCap = LIVE_CAP_KEYS.indexOf(key) !== -1;
+          next[key] = isPoolKey
+            ? "savePoolSuccess"
+            : (isLiveCap && data && data.live_caps ? "saveLiveCapSuccess" : "saveRestartSuccess");
           return next;
         });
         return load();
@@ -1425,7 +1446,7 @@
                           usageUnavailable: t("profileUsageUnavailable"),
                           profileLabel: t("profile"), runningLabel: t("running"),
                           waitingLabel: t("waitingLabel"),
-                          capLabel: t("savedBootCap"), unavailable: unavailable,
+                          capLabel: t("savedCap"), unavailable: unavailable,
                           effectiveUnavailable: effectiveUnavailable, restartLabel: restartLabel,
                         }),
                         h(PoolSummary, {

@@ -10,8 +10,12 @@ Kanban-managed session.
 What this module owns:
   * identity — manifest, plugin loader name and API route share one identity
   * saved-vs-effective semantics for the two independent enforcement layers
-    (marker-observed pool enforcement vs boot-loaded global dispatcher
-    settings) and the enforcement-marker contract of Issue #19
+    (marker-observed pool enforcement vs dispatcher settings) under BOTH cap
+    regimes (issue #15): a v0.23.6+ core re-reads the three concurrency caps
+    every dispatcher tick (#162108), older baselines boot-load them; the
+    enforcement-marker contract of Issue #19
+  * the live-cap regime gate — version-proven claims only, fail-closed on
+    unknown identities
   * write boundary — strict whitelist, fail-closed validation, canonical
     writer, unrelated config sections byte-preserved, verified-identity gate
   * pool usage — per-pool used counts from the plugin's own admission
@@ -85,6 +89,47 @@ def _load_plugin_api():
 
 def _config_sha(home: Path) -> str:
     return hashlib.sha256((home / "config.yaml").read_bytes()).hexdigest()
+
+
+def _core_rereads_caps_per_tick() -> bool:
+    """Source-bound oracle: does the baseline under test re-read the three
+    concurrency caps on every dispatcher tick (Hermes Agent v0.23.6+,
+    NousResearch/hermes-agent#162108)?
+
+    Test-only dependency against the checked-out Core, never imported by
+    shipped code (the shipped regime gate is the version check in
+    ``plugin_api._live_caps_supported``).
+    """
+    try:
+        from gateway import kanban_watchers_dispatcher as kwd
+    except Exception:
+        return False
+    return hasattr(kwd, "_LIVE_CAP_PARSERS") and hasattr(kwd._KanbanDispatcher, "refresh_caps")
+
+
+def _expected_cap_regime() -> bool:
+    """The regime the running baseline must report, from two independent facts.
+
+    The source oracle says whether the checked-out dispatcher re-reads the
+    caps per tick; the runtime version identity says whether the gate is
+    allowed to CLAIM it. A provable (tagged/stamped) identity lets the gate
+    track the source — every packaged deployment carries an install stamp.
+    An unprovable identity (a shallow or tagless checkout — the ordinary CI
+    harness shape) must fail CLOSED to the boot-loaded regime, never claim a
+    live re-read it cannot version-prove. The regime-branched expectations
+    below therefore hold on every baseline shape, and a gate that disagrees
+    with this contract on the running baseline fails them — which is exactly
+    the misjudgement issue #15 removes.
+    """
+    if not _core_rereads_caps_per_tick():
+        return False
+    from hermes_cli.plugins_manifest import running_hermes_version
+
+    try:
+        version = running_hermes_version() or ""
+    except Exception:
+        return False
+    return bool(version.strip().lstrip("v")[:1].isdigit())
 
 
 def _seed_running_tasks(count: int, start: int = 0) -> list[str]:
@@ -222,6 +267,12 @@ def test_get_limits_labels_saved_vs_effective_per_layer(limits_home):
     assert response.status_code == 200
     body = response.json()
 
+    live = _expected_cap_regime()
+    # The regime flag the UI save-note copy branches on must agree with the
+    # baseline's contract: source truth when the version identity is
+    # provable, fail-closed boot-loaded when it is not (CI harness shape).
+    assert body["live_caps"] is live
+
     by_key = {entry["key"]: entry for entry in body["limits"]}
     for key in (
         "kanban.max_in_progress",
@@ -232,11 +283,18 @@ def test_get_limits_labels_saved_vs_effective_per_layer(limits_home):
         assert entry["saved"] is not None, key
         # A configured cap has no "default for unset" to show.
         assert "default_when_unset" not in entry, key
-        # No public seam exposes the boot-loaded value: it must NOT be
-        # fabricated from the saved YAML.
-        assert entry["effective"] is None, key
-        assert entry["restart_required"] is True, key
-        assert "boot" in entry["reason"], key
+        if live:
+            # Live-cap regime (#162108): the dispatcher re-reads every tick,
+            # so the saved cap is what gets enforced from the next tick on.
+            assert entry["effective"] == entry["saved"], key
+            assert entry["restart_required"] is False, key
+            assert "tick" in entry["reason"], key
+        else:
+            # Boot-loaded regime: no public seam exposes the boot-loaded
+            # value: it must NOT be fabricated from the saved YAML.
+            assert entry["effective"] is None, key
+            assert entry["restart_required"] is True, key
+            assert "boot" in entry["reason"], key
 
     for pool in ("local-serial-llm", "cloud-parallel-llm"):
         entry = by_key[f"kanban.worker_resources.{pool}.capacity"]
@@ -417,6 +475,132 @@ def test_get_limits_reports_boot_applied_when_holder_is_fresh(limits_home, monke
         assert row["restart_required"] is False
 
 
+# ---------------------------------------------------------------------------
+# Issue #15 — live-cap regime (per-tick re-read of the three caps, v0.23.6+)
+# ---------------------------------------------------------------------------
+
+def test_live_regime_publishes_caps_without_boot_observation(limits_home, monkeypatch):
+    """Live-cap regime (#162108): the per-tick re-read makes the saved cap
+    effective from the next tick on — no dispatcher-lock/boot-copy
+    observation required. The timing keys stay boot-loaded in this regime."""
+    api = _load_plugin_api()
+    monkeypatch.setattr(api, "_live_caps_supported", lambda: True)
+    monkeypatch.setattr(api, "_dispatcher_boot_fresh", lambda root: False)
+    app = FastAPI()
+    app.state.auth_required = False
+    app.include_router(api.router, prefix=PREFIX)
+    body = TestClient(app).get(PREFIX + "/limits").json()
+    assert body["live_caps"] is True
+    by_key = {e["key"]: e for e in body["limits"]}
+    for key in ("kanban.max_in_progress", "kanban.max_in_progress_per_profile",
+                "kanban.max_spawn"):
+        entry = by_key[key]
+        assert entry["restart_required"] is False, key
+        assert entry["effective"] == entry["saved"], key
+        assert "tick" in entry["reason"], key
+    for key in ("kanban.dispatch_interval_seconds", "kanban.failure_limit",
+                "kanban.dispatch_stale_timeout_seconds"):
+        assert by_key[key]["restart_required"] is True, key
+        assert by_key[key]["effective"] is None, key
+        assert "boot" in by_key[key]["reason"], key
+    total = body["usage"]["total"]
+    assert total["restart_required"] is False
+    assert total["capacity_effective"] == 16
+    for row in body["usage"]["per_profile"]:
+        assert row["restart_required"] is False
+        assert row["capacity_effective"] == row["capacity"]
+
+
+def test_live_regime_unset_cap_publishes_no_effective_number(limits_home, monkeypatch):
+    """Unset never becomes a number: the live dispatcher applies the
+    memory-derived default, which rides along as ``default_when_unset``."""
+    cfg = limits_home / "config.yaml"
+    cfg.write_text(
+        FIXTURE_CONFIG.replace("  max_in_progress: 16\n", ""), encoding="utf-8"
+    )
+    api = _load_plugin_api()
+    monkeypatch.setattr(api, "_live_caps_supported", lambda: True)
+    app = FastAPI()
+    app.state.auth_required = False
+    app.include_router(api.router, prefix=PREFIX)
+    body = TestClient(app).get(PREFIX + "/limits").json()
+    entry = {e["key"]: e for e in body["limits"]}["kanban.max_in_progress"]
+    assert entry["saved"] is None
+    assert entry["effective"] is None
+    assert entry["restart_required"] is False
+    assert "default_when_unset" in entry
+    assert body["usage"]["total"]["capacity_effective"] is None
+    assert body["usage"]["total"]["restart_required"] is False
+
+
+def test_live_regime_write_response(limits_home, monkeypatch):
+    """PATCH under the live gate returns the next-tick semantics regardless
+    of the baseline the suite happens to run on."""
+    api = _load_plugin_api()
+    monkeypatch.setattr(api, "_live_caps_supported", lambda: True)
+    app = FastAPI()
+    app.state.auth_required = False
+    app.include_router(api.router, prefix=PREFIX)
+    patched = TestClient(app).patch(
+        PREFIX + "/limits", json={"key": "kanban.max_spawn", "value": 4}
+    )
+    assert patched.status_code == 200
+    entry = patched.json()["limit"]
+    assert entry["saved"] == 4
+    assert entry["effective"] == 4
+    assert entry["restart_required"] is False
+    assert "tick" in entry["reason"]
+
+
+def test_live_cap_gate_fails_closed_on_unknown_or_broken_version(monkeypatch):
+    """The live-cap claim is earned by a provable version only: unknown
+    provenance, a non-version identity, or a resolution failure all keep the
+    boot-loaded regime — claiming a restart-free application the core does
+    not perform would strand an operator's edit."""
+    import hermes_cli.plugins_manifest as pm
+
+    api = _load_plugin_api()
+    for broken in ("unknown", "", "git.abcdef0", "v", None):
+        monkeypatch.setattr(pm, "running_hermes_version", lambda b=broken: b)
+        assert api._live_caps_supported() is False, broken
+
+    def boom():
+        raise OSError("install stamp unreadable")
+
+    monkeypatch.setattr(pm, "running_hermes_version", boom)
+    assert api._live_caps_supported() is False
+
+
+def test_live_cap_gate_tracks_the_running_version(monkeypatch):
+    """Provable versions flip the gate: >= 0.23.6 live, older boot-loaded."""
+    import hermes_cli.plugins_manifest as pm
+
+    api = _load_plugin_api()
+    for version, expected in (
+        ("1.0.0", True),
+        ("0.24.0", True),
+        ("0.23.6", True),
+        ("0.23.5", False),
+    ):
+        monkeypatch.setattr(pm, "running_hermes_version", lambda v=version: v)
+        assert api._live_caps_supported() is expected, version
+
+
+def test_ui_live_cap_key_list_matches_the_backend_whitelist():
+    """The dashboard save-note copy branches on the live-cap key class; the
+    UI's list must stay exactly the backend's LIVE_CAP_KEYS (which the
+    Core-source tripwire in test_core_semantics_copy.py binds to Core's
+    ``_LIVE_CAP_PARSERS``). A drift would word the wrong note class."""
+    import re
+
+    api = _load_plugin_api()
+    ui_source = (REPO_ROOT / "dashboard" / "dist" / "index.js").read_text(encoding="utf-8")
+    match = re.search(r"const LIVE_CAP_KEYS = \[([^\]]*)\];", ui_source)
+    assert match, "the dashboard save-note logic must name the live-cap keys explicitly"
+    ui_keys = set(re.findall(r"\"(kanban\.[^\"]+)\"", match.group(1)))
+    assert ui_keys == set(api.LIVE_CAP_KEYS), (ui_keys, set(api.LIVE_CAP_KEYS))
+
+
 def test_dispatcher_timing_keys_are_listed_with_boot_semantics(limits_home):
     """Issue #11: the three dispatcher-timing keys are exposed as boot-loaded
     settings - saved shown, effective honestly unavailable, restart required."""
@@ -487,6 +671,7 @@ def test_boot_saved_vs_effective_survives_write(limits_home):
     from hermes_cli import kanban_db as kb
     from hermes_cli.config import load_config
 
+    live = _expected_cap_regime()
     client = _make_client()
     kanban_cfg = dict(load_config().get("kanban") or {})
     boot = _resolve_dispatcher_settings(kanban_cfg, kb)
@@ -496,16 +681,27 @@ def test_boot_saved_vs_effective_survives_write(limits_home):
     assert patched.status_code == 200
     entry = patched.json()["limit"]
     assert entry["saved"] == 20
-    assert entry["effective"] is None
-    assert entry["restart_required"] is True
+    if live:
+        # Live regime: the write is what the next dispatcher tick enforces.
+        assert entry["effective"] == 20
+        assert entry["restart_required"] is False
+    else:
+        # The endpoint never fabricates 20 as effective until a boot loads it.
+        assert entry["effective"] is None
+        assert entry["restart_required"] is True
 
-    # The boot-loaded settings object keeps the OLD value: no public seam
-    # retro-applies the write, and the endpoint never fabricates 20 as
-    # effective.
+    # The boot snapshot object keeps the OLD value in both regimes: nothing
+    # retro-applies the write to an already-resolved settings object (a
+    # live-cap dispatcher refreshes its own caps on the next tick; that
+    # refresh is core-internal and has no public seam to observe here).
     assert boot.max_in_progress == 16
     listed = {e["key"]: e for e in client.get(PREFIX + "/limits").json()["limits"]}
     assert listed["kanban.max_in_progress"]["saved"] == 20
-    assert listed["kanban.max_in_progress"]["effective"] is None
+    if live:
+        assert listed["kanban.max_in_progress"]["effective"] == 20
+        assert listed["kanban.max_in_progress"]["restart_required"] is False
+    else:
+        assert listed["kanban.max_in_progress"]["effective"] is None
 
     # A fresh fixture boot picks up the saved value (boot-load semantics).
     fresh = _resolve_dispatcher_settings(dict(load_config().get("kanban") or {}), kb)
@@ -718,9 +914,12 @@ def test_verified_marker_publishes_pool_effective(limits_home):
     entry = by_key["kanban.worker_resources.local-serial-llm.capacity"]
     assert entry["effective"] == entry["saved"] == 5
     assert entry["restart_required"] is False
-    # Global boot-loaded keys keep their distinct semantics regardless.
+    # Global keys keep their own regime semantics regardless of pool markers.
     gk = by_key["kanban.max_in_progress"]
-    assert gk["effective"] is None and gk["restart_required"] is True
+    if _expected_cap_regime():
+        assert gk["effective"] == 16 and gk["restart_required"] is False
+    else:
+        assert gk["effective"] is None and gk["restart_required"] is True
 
 
 def test_enforcement_marker_with_mismatched_starttime_is_stale(limits_home):
