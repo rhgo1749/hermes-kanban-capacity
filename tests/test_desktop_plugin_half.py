@@ -185,6 +185,44 @@ def test_locale_parity_and_coverage():
         )
 
 
+def test_interpolator_parameter_order_is_locale_invariant():
+    # Positional arguments cross locales: a caller's t('usageMetric', used,
+    # capacity) must land on the same numbers in every bundle. A translation
+    # may reorder its sentence, never its parameters — the ko/ja gauge keys
+    # once shipped flipped signatures and printed the numbers backwards.
+    text = _text()
+    blocks = dict(re.findall(r"^  (en|ko|zh|ja): \{\n(.*?)^  \},", text, re.S | re.M))
+    assert set(blocks) == {"en", "ko", "zh", "ja"}
+    interp_re = re.compile(r"^    (\w+): \(([^)]*)\) => `([^`]*)`,$", re.M)
+    per_locale = {}
+    for loc, body in blocks.items():
+        per_locale[loc] = {
+            key: [part.strip() for part in params.split(",") if part.strip()]
+            for key, params, _template in interp_re.findall(body)
+        }
+    reference = per_locale["en"]
+    assert reference, "interpolator parse failed"
+    for key, params in reference.items():
+        for loc in ("ko", "zh", "ja"):
+            assert per_locale[loc].get(key) == params, (
+                f"{loc}.{key} parameters {per_locale[loc].get(key)!r} drifted from the "
+                f"canonical en order {params!r}"
+            )
+    # The canonical derivation: en parameters are its template's placeholder
+    # order, and the two gauge keys are the callers' (used, capacity) contract.
+    for key, params, template in interp_re.findall(blocks["en"]):
+        param_list = [part.strip() for part in params.split(",") if part.strip()]
+        placeholders = list(dict.fromkeys(re.findall(r"\$\{(\w+)\}", template)))
+        assert param_list == placeholders, (
+            f"en.{key} parameters {param_list!r} must follow its placeholder order {placeholders!r}"
+        )
+    for key in ("usageMetric", "gaugeLabel"):
+        for loc in ("en", "ko", "zh", "ja"):
+            assert per_locale[loc][key] == ["used", "capacity"], (
+                f"{loc}.{key} must accept (used, capacity) positionally"
+            )
+
+
 def test_only_plugin_js_ships_in_desktop_folder():
     # The loader writes .hermes-package.json / .hermes-origin.json when it
     # publishes the half; a marker shipped in the repository would claim

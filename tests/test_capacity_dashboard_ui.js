@@ -1201,7 +1201,29 @@ async function runTests() {
     assert.strictEqual(check.status, 0, 'desktop/plugin.js must parse as ESM: ' + String(check.stderr || ''));
     assert(source.includes('area: ROUTES_AREA'), 'desktop half registers the workspace route');
     assert(source.includes('area: SIDEBAR_NAV_AREA'), 'desktop half registers the nav row');
-    console.log('Desktop half syntax + registration markers passed.');
+    // Locale interpolator regression (PR #18 review): positional arguments
+    // cross locales — every bundle accepts (used, capacity) and renders the
+    // same numbers in its own word order. ko/ja once shipped flipped
+    // signatures and printed the two numbers backwards.
+    const localesStart = source.indexOf('const LOCALES = {');
+    assert(localesStart >= 0, 'LOCALES block present');
+    const localesEnd = source.indexOf(String.fromCharCode(10) + '}', localesStart);
+    assert(localesEnd > localesStart, 'LOCALES block closes');
+    const LOCALES = eval('(' + source.slice(localesStart + 'const LOCALES = '.length, localesEnd + 2) + ')');
+    const interpolatorCases = {
+      en: { usageMetric: '2 used of 16', gaugeLabel: 'Usage: 2 of 16' },
+      ko: { usageMetric: '16개 중 2개 사용', gaugeLabel: '사용량: 16 중 2' },
+      zh: { usageMetric: '已使用 2 / 16', gaugeLabel: '用量：2 / 16' },
+      ja: { usageMetric: '16 件中 2 件を使用', gaugeLabel: '使用量: 16 中 2' },
+    };
+    for (const [loc, expected] of Object.entries(interpolatorCases)) {
+      for (const [key, want] of Object.entries(expected)) {
+        const got = LOCALES[loc][key](2, 16);
+        assert.strictEqual(got, want,
+          loc + '.' + key + '(2, 16) must render as ' + JSON.stringify(want) + ', got ' + JSON.stringify(got));
+      }
+    }
+    console.log('Desktop half syntax + registration markers + locale interpolator order passed.');
   }
 
   console.log('ALL kanban-capacity UI real React tests PASSED.');

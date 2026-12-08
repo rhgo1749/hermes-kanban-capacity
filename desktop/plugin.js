@@ -82,7 +82,9 @@ function keyMinimum(key) {
 // Locale bundles registered through ctx.i18n — the copy mirrors the legacy
 // dashboard bundle 1:1 so both surfaces speak the same product language. The
 // SDK's t() passes arguments positionally, so the legacy {placeholder} strings
-// became interpolator functions (placeholder order == argument order).
+// became interpolator functions. Parameter order follows the EN placeholder
+// order in EVERY locale: a translation may reorder its sentence, never its
+// parameters — callers pass positionally (tests pin this contract).
 const LOCALES = {
   en: {
     pageTitle: "kanban-capacity",
@@ -214,7 +216,7 @@ const LOCALES = {
     pageOnly: "이 페이지에서만",
     globalSection: "전체 실행 사용량",
     savedCap: "저장된 한도",
-    usageMetric: (capacity, used) => `${capacity}개 중 ${used}개 사용`,
+    usageMetric: (used, capacity) => `${capacity}개 중 ${used}개 사용`,
     capacityUnavailableUsage: (used) => `사용량 ${used}개 · 용량 확인 불가`,
     zeroCapacityUsage: (used) => `용량 0개 · ${used}개 사용`,
     poolsSection: "작업자 풀 사용량",
@@ -283,7 +285,7 @@ const LOCALES = {
     technicalDetails: "기술 세부 정보(서버 텍스트)",
     saveFor: (setting) => `${setting} 저장`,
     newValueFor: (setting) => `${setting} 새 값`,
-    gaugeLabel: (capacity, used) => `사용량: ${capacity} 중 ${used}`,
+    gaugeLabel: (used, capacity) => `사용량: ${capacity} 중 ${used}`,
     waitingLabel: "대기",
     waitingForWorkers: (count) => `워커 대기 ${count}건`,
     defaultWhenUnset: (value) => `미설정 시 기본값(호스트 메모리 파생): ${value}`,
@@ -454,7 +456,7 @@ const LOCALES = {
     pageOnly: "このページのみ",
     globalSection: "全体の実行使用量",
     savedCap: "保存済み上限",
-    usageMetric: (capacity, used) => `${capacity} 件中 ${used} 件を使用`,
+    usageMetric: (used, capacity) => `${capacity} 件中 ${used} 件を使用`,
     capacityUnavailableUsage: (used) => `使用数 ${used} · 容量を利用できません`,
     zeroCapacityUsage: (used) => `容量 0 · 使用数 ${used}`,
     poolsSection: "ワーカープールの使用量",
@@ -523,7 +525,7 @@ const LOCALES = {
     technicalDetails: "技術的な詳細（サーバーテキスト）",
     saveFor: (setting) => `${setting}を保存`,
     newValueFor: (setting) => `${setting}の新しい値`,
-    gaugeLabel: (capacity, used) => `使用量: ${capacity} 中 ${used}`,
+    gaugeLabel: (used, capacity) => `使用量: ${capacity} 中 ${used}`,
     waitingLabel: "待機中",
     waitingForWorkers: (count) => `${count} 件がワーカー待ち`,
     defaultWhenUnset: (value) => `未設定時の既定値（ホストメモリから算出）: ${value}`,
@@ -798,7 +800,7 @@ function GlobalSummary(props) {
 }
 
 function PoolCard(props) {
-  const { t, entry, usageRow, poolBackends, poolsAvailable } = props
+  const { t, entry, usageRow, poolsAvailable } = props
   const backend = (usageRow && usageRow.backend) || entry.backend
   const title =
     backend === 'local' ? t('settingPoolLocal') : backend === 'cloud' ? t('settingPoolCloud') : t('settingPool')
@@ -867,10 +869,6 @@ function CapacityView(props) {
   const globalLimit = limits.find(function (entry) {
     return entry.key === 'kanban.max_in_progress'
   })
-  const poolBackends = {}
-  ;(Array.isArray(usage.pools) ? usage.pools : []).forEach(function (pool) {
-    poolBackends[String(pool.pool)] = pool.backend
-  })
   const poolsAvailable = usage.pools_available !== false
   const poolEntries = limits.filter(function (entry) {
     return POOL_KEY_RE.test(entry.key)
@@ -898,7 +896,6 @@ function CapacityView(props) {
           t: t,
           entry: entry,
           usageRow: usageByPool[name] || null,
-          poolBackends: poolBackends,
           poolsAvailable: poolsAvailable,
         })
       }),
@@ -1344,6 +1341,18 @@ function CapacityPage(props) {
     ] })
   } else if (view === 'usage') {
     body = jsx(UsageView, { t: t, query: usageQuery, onRetry: function () { usageQuery.refetch() } })
+  } else if (!data && !limitsQuery.isError) {
+    // First load: hold the empty-state copy back — CapacityView would flash
+    // "unavailable / enforcement unverified / no pools" for one frame before
+    // the payload lands. Same loading-card pattern as the usage tab.
+    body = jsx(SectionCard, {
+      title: t('pageTitle'),
+      children: jsx('p', {
+        className: 'text-[0.8125rem] text-(--ui-text-tertiary)',
+        'aria-live': 'polite',
+        children: t('loading'),
+      }),
+    })
   } else {
     const staleBanner = limitsQuery.isError
       ? jsx(WarningBlock, { text: t('staleRefresh'), children:
