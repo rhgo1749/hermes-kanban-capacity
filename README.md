@@ -28,7 +28,7 @@ Mounted at `/hermes-kanban-capacity` (API: `/api/plugins/hermes-kanban-capacity/
 - **Pool capacity & enforcement badge** — Displays per-pool running usage split by backend (`local` vs. `cloud`) alongside an observed **enforcement badge** (`verified` / `degraded` / `disabled` / `unverified`) read from live gateway boot markers.
 - **Whitelist-guarded settings editor** — A dedicated **Settings** tab keeps editing separate from monitoring: every input shows its current saved value as a placeholder, and you edit supported concurrency caps, dispatcher timing settings, and existing pool capacities without the monitoring view turning into a form. Every write is strictly validated, applied atomically via Hermes Core's canonical config writer, leaves unrelated config sections untouched, and never preempts running workers.
 - **Localized & responsive** — Built-in English, Korean, Chinese, and Japanese (`en` / `ko` / `zh` / `ja`) UI with a mobile-friendly single-column layout.
-- **Rendered by every dashboard surface** — The tab is a standard dashboard-plugin extension (`dashboard/manifest.json` + `plugin_api.py`), discovered by the gateway's dashboard-plugin system: the standalone `hermes dashboard`, the gateway Webapp (`hermes webapp`), and Hermes Desktop (which loads the same workspace UI) all render it and call the same `/api/plugins/hermes-kanban-capacity/*` routes. No separate `desktop/plugin.js` half ships: the Desktop Plugin SDK's desktop half exists for native-shell contributions (statusbar items, layout panes, command palette), while this plugin's surface is the workspace tab itself — one manifest, one backend, every surface.
+- **One backend, two frontends** — On Hermes >= 0.23.5 the tab is a standard dashboard-plugin extension (`dashboard/manifest.json` + `plugin_api.py` + `dist/`), discovered by the gateway's dashboard-plugin system for the standalone `hermes dashboard` and the pre-redesign frontends. Since Hermes Agent v1.0.0 the redesigned gateway Webapp (`hermes webapp`) and Hermes Desktop frontends no longer load manifest tabs (the standalone dashboard is deprecated in their favor); there, `desktop/plugin.js` — a Desktop Plugin SDK contribution — registers the same three views (Capacity / Usage / Settings) as a native workspace page at the same route, reaches the same `/api/plugins/hermes-kanban-capacity/*` router through `ctx.rest`, and ships the same four locales with the same regime-aware semantics. The desktop half is opt-in: after install or update, enable it once in Capabilities → Plugins. The desktop-halves mechanism does not exist below v1.0.0, so that file is inert on older cores — one folder, one install, one version.
 
 **Usage tab** — the token report with row- and column-ruled tables, the same `kanban-usage-read-v3` view `/kanban-usage` prints:
 
@@ -165,9 +165,10 @@ For transparency before installing:
 | `admission.py` | Pure `kanban.worker_resources` membership + usage semantics (read-only; consumed by the dashboard — no Core patching) |
 | `commands.py`, `local_usage.py` | Zero-LLM `/kanban-usage` handler and bounded read-only usage engine |
 | `dashboard/` | Capacity dashboard tab (`manifest.json`, `plugin_api.py`, pre-built `dist/`) |
+| `desktop/` | Desktop Plugin SDK half (`plugin.js`) — the native Webapp/Desktop surface on Hermes >= 1.0 (opt-in after install); the same backend router via `ctx.rest`, inert on older cores |
 | `skills/usage-report/` | Agent skill contract for read-only usage reporting |
 | `docs/` | [Install & lifecycle](docs/INSTALL.md), [usage read contract](docs/LOCAL_USAGE_READ.md), [enforcement marker contract](docs/ENFORCEMENT_MARKER.md), screenshots |
-| `tests/` | Auto-discovered `pytest` suite (including pool-membership semantics and the stock-loader no-core-override probe) and `jsdom` React UI regression suite |
+| `tests/` | Auto-discovered `pytest` suite (including pool-membership semantics, the stock-loader no-core-override probe, and the desktop-half contract) and `jsdom` React UI regression suite (dashboard render + desktop-half ESM syntax) |
 
 Runtime identity contracts and engineering invariants are documented in [AGENTS.md](AGENTS.md).
 

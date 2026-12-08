@@ -1184,6 +1184,26 @@ async function runTests() {
     console.log('Usage-table ruling and subgrid column alignment passed.');
   }
 
+  // Desktop half (issue #17): the Webapp/Desktop renderer loads
+  // desktop/plugin.js uncompiled, so this suite pins its ESM syntax and
+  // registration markers; the deep contract lives in pytest
+  // (tests/test_desktop_plugin_half.py).
+  {
+    const os = require('os');
+    const { spawnSync } = require('child_process');
+    const pluginPath = path.join(__dirname, '..', 'desktop', 'plugin.js');
+    const source = fs.readFileSync(pluginPath, 'utf8');
+    const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hkc-desktop-'));
+    const mjsPath = path.join(workDir, 'plugin.mjs');
+    fs.writeFileSync(mjsPath, source);
+    const check = spawnSync(process.execPath, ['--check', mjsPath], { encoding: 'utf8' });
+    fs.rmSync(workDir, { recursive: true, force: true });
+    assert.strictEqual(check.status, 0, 'desktop/plugin.js must parse as ESM: ' + String(check.stderr || ''));
+    assert(source.includes('area: ROUTES_AREA'), 'desktop half registers the workspace route');
+    assert(source.includes('area: SIDEBAR_NAV_AREA'), 'desktop half registers the nav row');
+    console.log('Desktop half syntax + registration markers passed.');
+  }
+
   console.log('ALL kanban-capacity UI real React tests PASSED.');
 }
 
