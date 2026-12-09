@@ -1,5 +1,5 @@
 name: hermes-kanban-capacity
-version: "0.12.1"
+version: "0.12.2"
 requires_hermes: ">=0.23.5"
 description: "Kanban worker capacity surface: the capacity dashboard (saved-vs-effective caps, restart_required labelling, whitelist-guarded writes through the canonical config writer), the /kanban-usage direct gateway command (zero LLM turns), the bounded read-only usage engine, and the usage-report tool/skill. Capacity caps are edited in the dashboard's Settings tab — they are top-level Core kanban config keys, not plugin settings, so they do not appear here; the fields below are the plugin's own settings."
 author: "Hermes Kanban Capacity"
