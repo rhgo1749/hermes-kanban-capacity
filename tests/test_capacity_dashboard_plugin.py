@@ -245,7 +245,8 @@ def test_plugin_identity_manifest_and_api_route(limits_home):
 
     assert "name: hermes-kanban-capacity" in plugin_path.read_text(encoding="utf-8")
     assert manifest["name"] == "hermes-kanban-capacity"
-    assert manifest["label"] == "kanban-capacity"
+    # Display label is human-readable; identity stays in name/tab path.
+    assert manifest["label"] == "Kanban capacity"
     assert manifest["tab"] == {
         "path": "/hermes-kanban-capacity",
         "position": "end",

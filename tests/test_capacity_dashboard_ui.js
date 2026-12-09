@@ -201,7 +201,7 @@ async function runTests() {
     const { root, apiCalls } = await mount({ hostLocale: 'en-US' });
     assert.strictEqual(apiCalls.length, 1);
     assert.strictEqual(apiCalls[0].url, API);
-    assert(document.body.textContent.includes('kanban-capacity'));
+    assert(document.body.textContent.includes('Kanban capacity'));
     assert(document.body.textContent.includes('17 / 16'), 'Global usage remains distinct from pool sums');
     assert(document.body.textContent.includes('Over capacity'), 'Usage above a shrunken cap stays visible');
     assert(document.body.textContent.includes('local-serial-llm'));
@@ -262,10 +262,10 @@ async function runTests() {
     // Explicit locale selection re-renders immediately and persists, without an API request.
     const selector = document.querySelector('#hkc-language');
     for (const [locale, title] of [
-      ['en', 'kanban-capacity'],
-      ['zh', 'kanban-capacity'],
-      ['ja', 'kanban-capacity'],
-      ['ko', 'kanban-capacity'],
+      ['en', 'Kanban capacity'],
+      ['zh', 'Kanban capacity'],
+      ['ja', 'Kanban capacity'],
+      ['ko', 'Kanban capacity'],
     ]) {
       selector.value = locale;
       await act(async () => selector.dispatchEvent(new window.Event('change', { bubbles: true })));
@@ -280,7 +280,7 @@ async function runTests() {
     // A stored selection wins on the next visit even if host/browser locales differ.
     const next = await mount({ hostLocale: 'zh-CN', browserLocale: 'ja-JP', preserveStorage: true });
     assert.strictEqual(document.querySelector('#hkc-language').value, 'ko');
-    assert(document.body.textContent.includes('kanban-capacity'));
+    assert(document.body.textContent.includes('Kanban capacity'));
     await unmount(next.root);
     console.log('Identity, usage semantics and explicit locale persistence passed.');
   }
@@ -318,24 +318,24 @@ async function runTests() {
     window.localStorage.clear();
     let mounted = await mount({ hostLocale: 'fr-FR', browserLocale: 'zh-CN' });
     assert.strictEqual(document.querySelector('#hkc-language').value, 'zh');
-    assert(document.body.textContent.includes('kanban-capacity'));
+    assert(document.body.textContent.includes('Kanban capacity'));
     await unmount(mounted.root);
 
     mounted = await mount({ hostLocale: 'ja-JP', browserLocale: 'ko-KR' });
     assert.strictEqual(document.querySelector('#hkc-language').value, 'ja');
-    assert(document.body.textContent.includes('kanban-capacity'));
+    assert(document.body.textContent.includes('Kanban capacity'));
     await unmount(mounted.root);
 
     window.localStorage.setItem(LOCALE_KEY, 'not-a-supported-locale');
     mounted = await mount({ hostLocale: 'ko-KR', browserLocale: 'en-US', preserveStorage: true });
     assert.strictEqual(document.querySelector('#hkc-language').value, 'ko');
-    assert(document.body.textContent.includes('kanban-capacity'));
+    assert(document.body.textContent.includes('Kanban capacity'));
     await unmount(mounted.root);
 
     window.localStorage.setItem(LOCALE_KEY, 'ja-JP');
     mounted = await mount({ hostLocale: 'ko-KR', browserLocale: 'zh-CN', preserveStorage: true });
     assert.strictEqual(document.querySelector('#hkc-language').value, 'ja');
-    assert(document.body.textContent.includes('kanban-capacity'));
+    assert(document.body.textContent.includes('Kanban capacity'));
     await unmount(mounted.root);
     console.log('First-use, host/browser ordering, invalid stored locale and regional fallback passed.');
   }
@@ -349,7 +349,7 @@ async function runTests() {
     selector.value = 'zh';
     await act(async () => selector.dispatchEvent(new window.Event('change', { bubbles: true })));
     assert.strictEqual(selector.value, 'zh');
-    assert(document.body.textContent.includes('kanban-capacity'));
+    assert(document.body.textContent.includes('Kanban capacity'));
     assert(document.body.textContent.includes('仅此页面'));
     assert.strictEqual(mounted.apiCalls.length, 1);
     window.Storage.prototype.setItem = originalSetItem;
