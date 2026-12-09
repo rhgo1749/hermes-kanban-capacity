@@ -96,7 +96,7 @@ Exposes the same in-process, bounded read-only usage engine (`local_usage.py`, s
 
 ## Install
 
-Requires **Hermes Agent ≥ v0.23.5** (CI is tested against tag `v0.23.6`).
+Requires **Hermes Agent ≥ v0.23.5** (CI is tested against tag `v1.0.0`).
 
 ```bash
 hermes plugins install rhgo1749/hermes-kanban-capacity
@@ -174,7 +174,7 @@ Runtime identity contracts and engineering invariants are documented in [AGENTS.
 
 ## Validation
 
-CI runs the `pytest` suite against a pinned stock Hermes checkout (`v0.23.6`), the `jsdom` dashboard render suite, and a stock-loader registration probe — with no live credentials and no production side effects. The saved-vs.-effective tests are regime-aware: they assert the semantics the running baseline actually enforces (boot-loaded on `v0.23.5`, per-tick re-read on `v0.23.6` and later, verified against the `v1.0.0` target too) and pin the fail-closed version gate from both sides:
+CI runs the `pytest` suite against a pinned stock Hermes checkout (`v1.0.0`), the `jsdom` dashboard render suite, and a stock-loader registration probe — with no live credentials and no production side effects. The saved-vs.-effective tests are regime-aware: they assert the semantics the pinned baseline actually enforces (live per-tick re-read on the `v1.0.0` pin; the boot-loaded floor semantics of `v0.23.5` are covered by the same baseline-parameterized tests when run against an older checkout), while the fail-closed version gate itself is pinned from both sides by version-parameterized tests independent of the checkout:
 
 ```bash
 PYTHONPATH=/path/to/hermes-agent pytest -q
