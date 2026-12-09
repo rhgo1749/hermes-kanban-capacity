@@ -1,4 +1,4 @@
-"""Kanban capacity plugin: dashboard tab + /kanban-usage command + usage surface.
+"""Kanban Capacity plugin: dashboard tab + /kanban-usage command + usage surface.
 
 One plugin, two control/observation surfaces (merged 2026-11-29 from the
 former `kanban-usage` plugin by maintainer decision):
