@@ -2,8 +2,8 @@
 
 ## Supported baseline
 
-Unmodified official Hermes Agent. CI pins and tests against tag `v0.23.6`
-(commit `a6d60eda2aa6d0bf59189a79647ca8e35600a141`). No credentials and no
+Unmodified official Hermes Agent. CI pins and tests against tag `v1.0.0`
+(commit `2e0157dd930767521e3f9ed1a7f61a7b59a0576d`). No credentials and no
 resource-pool overlays are prerequisites.
 
 ## Fresh install
