@@ -6,7 +6,7 @@
 
 No external dependencies, no credentials, no telemetry, and no build step — the Desktop half ships as plain ESM; the legacy dashboard UI ships pre-built.
 
-![Kanban capacity pane in the Hermes Webapp](docs/images/webapp-capacity.png)
+![Kanban Capacity pane in the Hermes Webapp](docs/images/webapp-capacity.png)
 
 ## Why use it
 
@@ -18,7 +18,7 @@ Running multiple Kanban workers across local and cloud models raises three opera
 
 ## Features
 
-### 1. Capacity pane (`Kanban capacity` in the Webapp/Desktop)
+### 1. Capacity pane (`Kanban Capacity` in the Webapp/Desktop)
 
 Mounted at `/hermes-kanban-capacity` (API: `/api/plugins/hermes-kanban-capacity/limits`, `/api/plugins/hermes-kanban-capacity/usage`), the pane provides a usage-first view of your Kanban worker fleet across three views — **Capacity** (monitoring), **Usage** (token reporting), and **Settings** (editing):
 
@@ -28,7 +28,7 @@ Mounted at `/hermes-kanban-capacity` (API: `/api/plugins/hermes-kanban-capacity/
 - **Pool capacity & enforcement badge** — Displays per-pool running usage split by backend (`local` vs. `cloud`) alongside an observed **enforcement badge** (`verified` / `degraded` / `disabled` / `unverified`) read from live gateway boot markers.
 - **Whitelist-guarded settings editor** — A dedicated **Settings** view keeps editing separate from monitoring: every input shows its current saved value as a placeholder, and you edit supported concurrency caps, dispatcher timing settings, and existing pool capacities without the monitoring view turning into a form. Every write is strictly validated, applied atomically via Hermes Core's canonical config writer, leaves unrelated config sections untouched, and never preempts running workers.
 - **Localized & responsive** — Built-in English, Korean, Chinese, and Japanese (`en` / `ko` / `zh` / `ja`) UI with a mobile-friendly single-column layout.
-- **One backend, two frontends** — Since Hermes Agent v1.0.0 the redesigned gateway Webapp (`hermes webapp`) and Hermes Desktop are the primary surfaces: `desktop/plugin.js` — a Desktop Plugin SDK contribution — registers the same three views (Capacity / Usage / Settings) as a native workspace page at `/hermes-kanban-capacity` with a `Kanban capacity` sidebar item, reaches the shared `/api/plugins/hermes-kanban-capacity/*` router (`dashboard/plugin_api.py`) through `ctx.rest`, and ships the same four locales with the same regime-aware semantics. The half is opt-in: after install or update, enable it once in Capabilities → Plugins. On older cores (>= 0.23.5, standalone `hermes dashboard` / pre-redesign frontends) the standard dashboard-plugin tab (`dashboard/manifest.json` + pre-built `dist/`) provides the same views; the desktop-halves mechanism does not exist below v1.0.0, so `desktop/plugin.js` is inert there — one folder, one install, one version.
+- **One backend, two frontends** — Since Hermes Agent v1.0.0 the redesigned gateway Webapp (`hermes webapp`) and Hermes Desktop are the primary surfaces: `desktop/plugin.js` — a Desktop Plugin SDK contribution — registers the same three views (Capacity / Usage / Settings) as a native workspace page at `/hermes-kanban-capacity` with a `Kanban Capacity` sidebar item, reaches the shared `/api/plugins/hermes-kanban-capacity/*` router (`dashboard/plugin_api.py`) through `ctx.rest`, and ships the same four locales with the same regime-aware semantics. The half is opt-in: after install or update, enable it once in Capabilities → Plugins. On older cores (>= 0.23.5, standalone `hermes dashboard` / pre-redesign frontends) the standard dashboard-plugin tab (`dashboard/manifest.json` + pre-built `dist/`) provides the same views; the desktop-halves mechanism does not exist below v1.0.0, so `desktop/plugin.js` is inert there — one folder, one install, one version.
 
 **Usage view** — the token report with row- and column-ruled tables, the same `kanban-usage-read-v3` view `/kanban-usage` prints:
 
@@ -40,7 +40,7 @@ Mounted at `/hermes-kanban-capacity` (API: `/api/plugins/hermes-kanban-capacity/
 
 **Mobile layout** — single-column at 390px wide:
 
-![Kanban capacity mobile layout](docs/images/webapp-mobile.png)
+![Kanban Capacity mobile layout](docs/images/webapp-mobile.png)
 
 ### 2. Worker-Pool Capacity Semantics (`admission.py`)
 
@@ -102,7 +102,7 @@ Requires **Hermes Agent ≥ v0.23.5** (CI is tested against tag `v1.0.0`).
 hermes plugins install rhgo1749/hermes-kanban-capacity
 ```
 
-Answer `y` when prompted to enable (or run `hermes plugins enable hermes-kanban-capacity`), then **restart the gateway** so the plugin surfaces load. On Hermes v1.0.0+ Webapp/Desktop the pane is opt-in after install: enable it once in **Capabilities → Plugins** — the `Kanban capacity` sidebar item appears once enabled.
+Answer `y` when prompted to enable (or run `hermes plugins enable hermes-kanban-capacity`), then **restart the gateway** so the plugin surfaces load. On Hermes v1.0.0+ Webapp/Desktop the pane is opt-in after install: enable it once in **Capabilities → Plugins** — the `Kanban Capacity` sidebar item appears once enabled.
 
 Upgrade with `hermes plugins update hermes-kanban-capacity` and remove with `hermes plugins remove hermes-kanban-capacity`. See [docs/INSTALL.md](docs/INSTALL.md) for pinning, rollback, and migration notes.
 

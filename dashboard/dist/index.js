@@ -29,7 +29,7 @@
 
   const TRANSLATIONS = {
     en: {
-      pageTitle: "Kanban capacity",
+      pageTitle: "Kanban Capacity",
       subtitle: "Usage first. Saved limits, restart requirements, and pool enforcement status.",
       language: "Language",
       refresh: "Refresh",
@@ -149,7 +149,7 @@
       retryUsage: "Retry loading usage",
     },
     ko: {
-      pageTitle: "Kanban capacity",
+      pageTitle: "Kanban Capacity",
       subtitle: "사용량을 먼저 확인하세요. 저장된 상한, 재시작 필요 여부, 풀 강제 상태를 구분합니다.",
       language: "언어",
       refresh: "새로고침",
@@ -269,7 +269,7 @@
       retryUsage: "사용량 다시 불러오기",
     },
     zh: {
-      pageTitle: "Kanban capacity",
+      pageTitle: "Kanban Capacity",
       subtitle: "优先查看用量。查看已保存上限、重启要求与池强制状态。",
       language: "语言",
       refresh: "刷新",
@@ -389,7 +389,7 @@
       retryUsage: "重新加载用量",
     },
     ja: {
-      pageTitle: "Kanban capacity",
+      pageTitle: "Kanban Capacity",
       subtitle: "使用量を優先して表示します。保存された上限、再起動要否、プールの強制状態を区別します。",
       language: "言語",
       refresh: "更新",
