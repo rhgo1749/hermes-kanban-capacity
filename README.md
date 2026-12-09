@@ -2,54 +2,54 @@
 
 **Worker capacity control, resource-pool capacity observability, and read-only token usage observability for [Hermes Agent](https://hermes-agent.nousresearch.com) Kanban.**
 
-`hermes-kanban-capacity` is a single, self-contained plugin for unmodified Hermes Agent (≥ v0.23.5). It gives operators a live dashboard to monitor and tune Kanban worker concurrency, resource-pool capacity views with an honest enforcement status, and a zero-LLM-turn `/kanban-usage` command plus agent tool for accurate token usage reporting. It extends Hermes strictly through public plugin surfaces — no runtime patching of Core.
+`hermes-kanban-capacity` is a single, self-contained plugin for unmodified Hermes Agent (≥ v0.23.5). It gives operators a live capacity pane in the Hermes Webapp/Desktop — and a legacy dashboard tab on older cores — to monitor and tune Kanban worker concurrency, resource-pool capacity views with an honest enforcement status, and a zero-LLM-turn `/kanban-usage` command plus agent tool for accurate token usage reporting. It extends Hermes strictly through public plugin surfaces — no runtime patching of Core.
 
-No external dependencies, no credentials, no telemetry, and no build step — the dashboard UI ships pre-built.
+No external dependencies, no credentials, no telemetry, and no build step — the Desktop half ships as plain ESM; the legacy dashboard UI ships pre-built.
 
-![kanban-capacity dashboard](docs/images/dashboard.png)
+![kanban-capacity pane in the Hermes Webapp](docs/images/webapp-capacity.png)
 
 ## Why use it
 
 Running multiple Kanban workers across local and cloud models raises three operational questions:
 
-1. **How busy is the fleet right now, and what is waiting?** See live running counts, claimable queue backlog (`ready` + `review`), and per-profile / per-pool utilization in one tab.
+1. **How busy is the fleet right now, and what is waiting?** See live running counts, claimable queue backlog (`ready` + `review`), and per-profile / per-pool utilization in one pane.
 2. **Are my concurrency caps actually in effect?** Keep **saved** config values, **effective** runtime values, and **Gateway restart** requirements strictly separate — never guess whether an edit took effect or mistake an unset cap for unlimited.
 3. **How many tokens did Kanban workers actually use?** Check confirmed token totals by profile, model, and board with zero LLM turns, without fabricating numbers when usage is unobserved.
 
 ## Features
 
-### 1. Capacity Dashboard (`kanban-capacity` tab)
+### 1. Capacity pane (`kanban-capacity` in the Webapp/Desktop)
 
-Mounted at `/hermes-kanban-capacity` (API: `/api/plugins/hermes-kanban-capacity/limits`, `/api/plugins/hermes-kanban-capacity/usage`), the dashboard provides a usage-first view of your Kanban worker fleet across three tabs — **Capacity** (monitoring), **Usage** (token reporting), and **Settings** (editing):
+Mounted at `/hermes-kanban-capacity` (API: `/api/plugins/hermes-kanban-capacity/limits`, `/api/plugins/hermes-kanban-capacity/usage`), the pane provides a usage-first view of your Kanban worker fleet across three views — **Capacity** (monitoring), **Usage** (token reporting), and **Settings** (editing):
 
 - **Global & per-profile utilization** — Live running-worker gauges across all boards on the host, plus a **Waiting** backlog count (`ready` + `review` cards competing for the spawn budget; non-dispatchable `todo`/`triage` cards are excluded).
-- **Token usage tab** — A second tab renders the same `kanban-usage-read-v3` report as `/kanban-usage` (headline processed/read/write, per-profile, per-model with cache-hit share, per-board, unobserved reasons) from the shared read-only engine via `GET /usage`. Each report table is ruled in both directions — row separators keep a long model name connected to its numbers, and column separators keep adjacent right-aligned columns from merging. The tab reads the same watermark as the slash command, loads the engine only when opened, and carries the same honesty invariants: bridge-provider and zero/absent cache buckets render `unknown`, never `0%`; missing counts render *unobserved*, never zero. The tab is read-only — watermark resets stay in `/kanban-usage --reset`.
-- **Honest saved-vs.-effective status, regime-aware** — The dashboard detects which regime the RUNNING core has (a version gate that fails closed): since Hermes Agent v0.23.6 (core commit `e1040f3c07`, tracked as NousResearch/hermes-agent#162108) the dispatcher re-reads the three concurrency caps on every tick, so a saved cap is enforced from the next tick on without a gateway restart and the row reports *Effective = Saved* with no restart claim. On v0.23.5 (the compatibility floor) those keys are boot-loaded once: no public Core seam exposes the boot state, the dashboard never fabricates an effective value from saved YAML, and the row shows *Saved* plus a *Restart required* marker — unless the dispatcher lock holder's boot-loaded `kanban` section is provably identical to the saved one (matched against Core's last-known-good config copies, since the file's own mtime is meaningless (Core rewrites it at boot)), in which case it reports *Effective = Saved* with no restart claim (fail-closed on any doubt). The three dispatcher-timing keys require a restart in every version. The *Effective unavailable* chip appears only where it carries information — on pool rows whose enforcement is unverified — instead of repeating the uncertainty on every restart-gated row. When `kanban.max_in_progress` is unset, the UI displays Core's memory-derived default (`default_when_unset`) so *Unset* never reads as *unlimited*. Restart requirements are consolidated into a single callout at the top of the view that names every restart-gated saved value, so the warning is never repeated card by card.
+- **Token usage view** — A second view renders the same `kanban-usage-read-v3` report as `/kanban-usage` (headline processed/read/write, per-profile, per-model with cache-hit share, per-board, unobserved reasons) from the shared read-only engine via `GET /usage`. Each report table is ruled in both directions — row separators keep a long model name connected to its numbers, and column separators keep adjacent right-aligned columns from merging. The view reads the same watermark as the slash command, loads the engine only when opened, and carries the same honesty invariants: bridge-provider and zero/absent cache buckets render `unknown`, never `0%`; missing counts render *unobserved*, never zero. The view is read-only — watermark resets stay in `/kanban-usage --reset`.
+- **Honest saved-vs.-effective status, regime-aware** — The pane detects which regime the RUNNING core has (a version gate that fails closed): since Hermes Agent v0.23.6 (core commit `e1040f3c07`, tracked as NousResearch/hermes-agent#162108) the dispatcher re-reads the three concurrency caps on every tick, so a saved cap is enforced from the next tick on without a gateway restart and the row reports *Effective = Saved* with no restart claim. On v0.23.5 (the compatibility floor) those keys are boot-loaded once: no public Core seam exposes the boot state, the pane never fabricates an effective value from saved YAML, and the row shows *Saved* plus a *Restart required* marker — unless the dispatcher lock holder's boot-loaded `kanban` section is provably identical to the saved one (matched against Core's last-known-good config copies, since the file's own mtime is meaningless (Core rewrites it at boot)), in which case it reports *Effective = Saved* with no restart claim (fail-closed on any doubt). The three dispatcher-timing keys require a restart in every version. The *Effective unavailable* chip appears only where it carries information — on pool rows whose enforcement is unverified — instead of repeating the uncertainty on every restart-gated row. When `kanban.max_in_progress` is unset, the UI displays Core's memory-derived default (`default_when_unset`) so *Unset* never reads as *unlimited*. Restart requirements are consolidated into a single callout at the top of the view that names every restart-gated saved value, so the warning is never repeated card by card.
 - **Pool capacity & enforcement badge** — Displays per-pool running usage split by backend (`local` vs. `cloud`) alongside an observed **enforcement badge** (`verified` / `degraded` / `disabled` / `unverified`) read from live gateway boot markers.
-- **Whitelist-guarded settings editor** — A dedicated **Settings** tab keeps editing separate from monitoring: every input shows its current saved value as a placeholder, and you edit supported concurrency caps, dispatcher timing settings, and existing pool capacities without the monitoring view turning into a form. Every write is strictly validated, applied atomically via Hermes Core's canonical config writer, leaves unrelated config sections untouched, and never preempts running workers.
+- **Whitelist-guarded settings editor** — A dedicated **Settings** view keeps editing separate from monitoring: every input shows its current saved value as a placeholder, and you edit supported concurrency caps, dispatcher timing settings, and existing pool capacities without the monitoring view turning into a form. Every write is strictly validated, applied atomically via Hermes Core's canonical config writer, leaves unrelated config sections untouched, and never preempts running workers.
 - **Localized & responsive** — Built-in English, Korean, Chinese, and Japanese (`en` / `ko` / `zh` / `ja`) UI with a mobile-friendly single-column layout.
-- **One backend, two frontends** — On Hermes >= 0.23.5 the tab is a standard dashboard-plugin extension (`dashboard/manifest.json` + `plugin_api.py` + `dist/`), discovered by the gateway's dashboard-plugin system for the standalone `hermes dashboard` and the pre-redesign frontends. Since Hermes Agent v1.0.0 the redesigned gateway Webapp (`hermes webapp`) and Hermes Desktop frontends no longer load manifest tabs (the standalone dashboard is deprecated in their favor); there, `desktop/plugin.js` — a Desktop Plugin SDK contribution — registers the same three views (Capacity / Usage / Settings) as a native workspace page at the same route, reaches the same `/api/plugins/hermes-kanban-capacity/*` router through `ctx.rest`, and ships the same four locales with the same regime-aware semantics. The desktop half is opt-in: after install or update, enable it once in Capabilities → Plugins. The desktop-halves mechanism does not exist below v1.0.0, so that file is inert on older cores — one folder, one install, one version.
+- **One backend, two frontends** — Since Hermes Agent v1.0.0 the redesigned gateway Webapp (`hermes webapp`) and Hermes Desktop are the primary surfaces: `desktop/plugin.js` — a Desktop Plugin SDK contribution — registers the same three views (Capacity / Usage / Settings) as a native workspace page at `/hermes-kanban-capacity` with a `kanban-capacity` sidebar item, reaches the shared `/api/plugins/hermes-kanban-capacity/*` router (`dashboard/plugin_api.py`) through `ctx.rest`, and ships the same four locales with the same regime-aware semantics. The half is opt-in: after install or update, enable it once in Capabilities → Plugins. On older cores (>= 0.23.5, standalone `hermes dashboard` / pre-redesign frontends) the standard dashboard-plugin tab (`dashboard/manifest.json` + pre-built `dist/`) provides the same views; the desktop-halves mechanism does not exist below v1.0.0, so `desktop/plugin.js` is inert there — one folder, one install, one version.
 
-**Usage tab** — the token report with row- and column-ruled tables, the same `kanban-usage-read-v3` view `/kanban-usage` prints:
+**Usage view** — the token report with row- and column-ruled tables, the same `kanban-usage-read-v3` view `/kanban-usage` prints:
 
-![Usage tab](docs/images/dashboard-usage.png)
+![Usage view](docs/images/webapp-usage.png)
 
-**Settings tab** — the whitelist-guarded capacity editor; every input shows its current saved value as a placeholder:
+**Settings view** — the whitelist-guarded capacity editor; every input shows its current saved value as a placeholder:
 
-![Settings tab](docs/images/dashboard-settings.png)
+![Settings view](docs/images/webapp-settings.png)
 
 **Mobile layout** — single-column at 390px wide:
 
-![kanban-capacity mobile layout](docs/images/dashboard-mobile.png)
+![kanban-capacity mobile layout](docs/images/webapp-mobile.png)
 
 ### 2. Worker-Pool Capacity Semantics (`admission.py`)
 
-Stock Hermes Core does not read `kanban.worker_resources`, and this plugin ships **no runtime Core patching** (Hermes Plugin Catalog rule: no core override — issue #36). `admission.py` provides the shared, pure membership and usage semantics the dashboard renders with:
+Stock Hermes Core does not read `kanban.worker_resources`, and this plugin ships **no runtime Core patching** (Hermes Plugin Catalog rule: no core override — issue #36). `admission.py` provides the shared, pure membership and usage semantics the pane renders with:
 
 - **Separate budgets for local hardware and cloud APIs** — Assign profiles to pools using assignee glob patterns and a backend selector (`local`, `cloud`, or `any`). `[local]` pools describe host RAM/GPU budgets; `[cloud]` pools describe API quota and cost budgets.
 - **Dynamic backend classification** — Classifies each profile from its active `model.base_url` and `model.provider` (re-evaluated when config changes). Providers the host declares as local-transport cloud bridges (`plugins.entries.hermes-kanban-capacity.settings.bridge_providers`) are classified as `cloud` even when their endpoint is loopback; every other loopback/private endpoint and every unreadable profile config fails closed into `local` pools so scarce hardware is not overrun.
 - **Cross-board usage counts** — Counts running tasks across every board DB on the host with the same membership rules an admission adapter applies, so the displayed split matches what enforcement would see.
-- **Enforcement is delegated, observation is honest** — Actually deferring claims at the pool boundary requires an optional host-side admission adapter installed outside this plugin. The dashboard reports enforcement (`verified` / `degraded` / `disabled` / `unverified`) only from live adapter boot markers verified via `/proc/<pid>/stat` (`starttime` matching defeats PID reuse); pool `effective` values are published only when a live verified adapter is observed (see [docs/ENFORCEMENT_MARKER.md](docs/ENFORCEMENT_MARKER.md)). With no adapter, enforcement reads `unverified` — never "off by design", never "enforced".
+- **Enforcement is delegated, observation is honest** — Actually deferring claims at the pool boundary requires an optional host-side admission adapter installed outside this plugin. The pane reports enforcement (`verified` / `degraded` / `disabled` / `unverified`) only from live adapter boot markers verified via `/proc/<pid>/stat` (`starttime` matching defeats PID reuse); pool `effective` values are published only when a live verified adapter is observed (see [docs/ENFORCEMENT_MARKER.md](docs/ENFORCEMENT_MARKER.md)). With no adapter, enforcement reads `unverified` — never "off by design", never "enforced".
 
 ### 3. Zero-LLM-Turn `/kanban-usage` Command
 
@@ -102,13 +102,13 @@ Requires **Hermes Agent ≥ v0.23.5** (CI is tested against tag `v0.23.6`).
 hermes plugins install rhgo1749/hermes-kanban-capacity
 ```
 
-Answer `y` when prompted to enable (or run `hermes plugins enable hermes-kanban-capacity`), then **restart the gateway** so the plugin surfaces load.
+Answer `y` when prompted to enable (or run `hermes plugins enable hermes-kanban-capacity`), then **restart the gateway** so the plugin surfaces load. On Hermes v1.0.0+ Webapp/Desktop the pane is opt-in after install: enable it once in **Capabilities → Plugins** — the `kanban-capacity` sidebar item appears once enabled.
 
 Upgrade with `hermes plugins update hermes-kanban-capacity` and remove with `hermes plugins remove hermes-kanban-capacity`. See [docs/INSTALL.md](docs/INSTALL.md) for pinning, rollback, and migration notes.
 
 ## Configurable settings
 
-All writes from the dashboard are restricted to this explicit whitelist:
+All writes from the pane are restricted to this explicit whitelist:
 
 | Setting key | What it controls | Min | When changes apply |
 | --- | --- | --- | --- |
@@ -122,13 +122,13 @@ All writes from the dashboard are restricted to this explicit whitelist:
 
 ### Two settings surfaces
 
-The keys above are top-level Core config (`kanban.*` in `config.yaml`). They are edited only through the dashboard's Settings tab, via the whitelist-guarded writes listed here. Since Hermes Agent v0.23.6 Core re-reads the three concurrency caps on every dispatcher tick, so those edits apply without a restart; the dispatcher-timing keys are still read at gateway startup — which is why they are labelled `restart_required`. The dashboard's `live_caps` flag reports which regime the running core has, and every status chip and save message follows it.
+The keys above are top-level Core config (`kanban.*` in `config.yaml`). They are edited only through the pane's Settings view, via the whitelist-guarded writes listed here. Since Hermes Agent v0.23.6 Core re-reads the three concurrency caps on every dispatcher tick, so those edits apply without a restart; the dispatcher-timing keys are still read at gateway startup — which is why they are labelled `restart_required`. The pane's `live_caps` flag reports which regime the running core has, and every status chip and save message follows it.
 
-The desktop app's plugin settings page is a different surface. It renders this plugin's `config_schema` — currently only `bridge_providers` — and saves into the plugin-owned namespace `plugins.entries.hermes-kanban-capacity.settings`, which the plugin reads at runtime through `ctx.get_config`. Core deliberately keeps plugin settings plugin-relative (global paths and cross-plugin writes are rejected — hermes-agent #64227), so the capacity keys cannot be declared there: a `config_schema` entry for them would be stored in a namespace nothing reads. Edit capacity in the dashboard; edit Bridge providers in the plugin settings page.
+The desktop app's plugin settings page is a different surface. It renders this plugin's `config_schema` — currently only `bridge_providers` — and saves into the plugin-owned namespace `plugins.entries.hermes-kanban-capacity.settings`, which the plugin reads at runtime through `ctx.get_config`. Core deliberately keeps plugin settings plugin-relative (global paths and cross-plugin writes are rejected — hermes-agent #64227), so the capacity keys cannot be declared there: a `config_schema` entry for them would be stored in a namespace nothing reads. Edit capacity in the pane's Settings view; edit Bridge providers in the plugin settings page.
 
 ### Example pool configuration (`config.yaml`)
 
-Pool names, backends, and assignee globs are defined in `config.yaml`; the dashboard edits `capacity` for existing pools:
+Pool names, backends, and assignee globs are defined in `config.yaml`; the pane edits `capacity` for existing pools:
 
 ```yaml
 kanban:
@@ -153,7 +153,7 @@ For transparency before installing:
 
 - **Read access**: Opens Kanban SQLite databases (`kanban.db`, `kanban/boards/*/kanban.db`) and profile session databases (`profiles/*/state.db`) in read-only mode (`mode=ro`), reads Hermes/profile `config.yaml` files (plus `backups/config/config.yaml.good.*`, `gateway.pid`, `gateway_state.json`, and `plugin-data/kanban-pool-admission/instances/*.json` markers), and on Linux reads `/proc/<pid>/stat`, `/proc/locks`, and `/proc/uptime` to verify live enforcement markers and match the dispatcher lock holder's boot config (never `/proc/<pid>/environ`).
 - **Write access**:
-  - `config.yaml` — only whitelisted `kanban.*` keys on explicit dashboard saves, through Hermes Core's canonical config writer.
+  - `config.yaml` — only whitelisted `kanban.*` keys on explicit pane saves, through Hermes Core's canonical config writer.
   - `<HERMES_HOME>/plugin-data/kanban-usage/usage-baseline.json` — only on explicit `/kanban-usage --reset`.
 - **What it never does**: No runtime patching, wrapping, or rebinding of Hermes Core functions (enforcement of `kanban.worker_resources` is delegated to an optional host-side adapter — see [docs/ENFORCEMENT_MARKER.md](docs/ENFORCEMENT_MARKER.md)); no outbound network calls, no telemetry or analytics, no stored credentials, no shell command execution, no background daemon processes, and no preemption or direct mutation of Kanban task state.
 
@@ -162,10 +162,10 @@ For transparency before installing:
 | Path | Description |
 | --- | --- |
 | `plugin.yaml`, `__init__.py` | Plugin manifest and registration (`/kanban-usage`, `kanban_usage_summary`, `usage-report`) |
-| `admission.py` | Pure `kanban.worker_resources` membership + usage semantics (read-only; consumed by the dashboard — no Core patching) |
+| `admission.py` | Pure `kanban.worker_resources` membership + usage semantics (read-only; consumed by the pane — no Core patching) |
 | `commands.py`, `local_usage.py` | Zero-LLM `/kanban-usage` handler and bounded read-only usage engine |
-| `dashboard/` | Capacity dashboard tab (`manifest.json`, `plugin_api.py`, pre-built `dist/`) |
-| `desktop/` | Desktop Plugin SDK half (`plugin.js`) — the native Webapp/Desktop surface on Hermes >= 1.0 (opt-in after install); the same backend router via `ctx.rest`, inert on older cores |
+| `desktop/` | Desktop Plugin SDK half (`plugin.js`) — the native Webapp/Desktop pane on Hermes >= 1.0 (opt-in via Capabilities → Plugins); reaches the shared backend router via `ctx.rest`, inert on older cores |
+| `dashboard/` | Shared backend router (`plugin_api.py`) + legacy dashboard tab for older cores (`manifest.json`, pre-built `dist/`) |
 | `skills/usage-report/` | Agent skill contract for read-only usage reporting |
 | `docs/` | [Install & lifecycle](docs/INSTALL.md), [usage read contract](docs/LOCAL_USAGE_READ.md), [enforcement marker contract](docs/ENFORCEMENT_MARKER.md), screenshots |
 | `tests/` | Auto-discovered `pytest` suite (including pool-membership semantics, the stock-loader no-core-override probe, and the desktop-half contract) and `jsdom` React UI regression suite (dashboard render + desktop-half ESM syntax) |
