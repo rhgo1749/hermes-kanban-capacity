@@ -1,17 +1,21 @@
 """Contract tests for period-scoped queries and the purge write path (issue #27).
 
-Covers the purge module (dry-run, full/scoped/time-range deletes, safe-session
-preservation), the /kanban-usage command wiring (--since/--until window,
---purge dry-run/commit), and the dashboard backend (GET /usage period params,
-POST /usage/purge). Only fastapi is required; hermes_cli dependencies are
-monkeypatched so the suite runs without the checked-out Core.
+The purge deletes kanban ``task_runs`` only — session rows are never touched (a
+Core delete guard protects sessions that carry gateway runtime ledger rows).
+Covers the purge module (dry-run, full/scoped/time-range deletes, sessions left
+alone), the /kanban-usage command wiring (--since/--until window, --purge
+dry-run/commit, full-purge watermark reset), the kanban_usage_purge tool, and
+the dashboard backend (GET /usage period params + /usage/scopes,
+POST /usage/purge). Only fastapi is required; hermes_cli is monkeypatched.
 """
 from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import sqlite3
 import sys
+import tempfile
 import unittest
 from contextlib import closing
 from pathlib import Path
@@ -30,6 +34,16 @@ def _load(name: str, filename: str):
 
 purge = _load("capacity_purge_test", "purge.py")
 commands = _load("capacity_commands_purge_test", "commands.py")
+
+
+def _load_plugin_package():
+    name = "capacity_kanban_usage_purge_under_test"
+    spec = importlib.util.spec_from_file_location(
+        name, REPO / "__init__.py", submodule_search_locations=[str(REPO)])
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
 
 
 def _fixture_home(path: Path) -> Path:
@@ -67,7 +81,6 @@ def _fixture_home(path: Path) -> Path:
 
 
 def _fixture_two_boards(path: Path) -> Path:
-    """Two boards whose runs reference the SAME session, plus one private run."""
     home = path
     for slug in ("b1", "b2"):
         board = home / "kanban" / "boards" / slug
@@ -79,15 +92,6 @@ def _fixture_two_boards(path: Path) -> Path:
     with closing(sqlite3.connect(home / "kanban" / "boards" / "b2" / "kanban.db")) as db, db:
         db.execute("CREATE TABLE task_runs (id INTEGER PRIMARY KEY, profile TEXT, metadata TEXT, started_at INTEGER, ended_at INTEGER)")
         db.execute("INSERT INTO task_runs VALUES (1,'p1','{\"worker_session_id\":\"s-shared\"}',200,210)")
-    d = home / "profiles" / "p1"
-    d.mkdir(parents=True)
-    with closing(sqlite3.connect(d / "state.db")) as db, db:
-        db.executescript(
-            "CREATE TABLE sessions (id TEXT PRIMARY KEY, model TEXT, billing_provider TEXT, input_tokens INTEGER, output_tokens INTEGER, cache_read_tokens INTEGER, cache_write_tokens INTEGER, reasoning_tokens INTEGER);"
-            "CREATE TABLE session_model_usage (session_id TEXT, model TEXT, billing_provider TEXT, input_tokens INTEGER, output_tokens INTEGER, cache_read_tokens INTEGER, cache_write_tokens INTEGER, reasoning_tokens INTEGER);"
-        )
-        db.execute("INSERT INTO sessions VALUES ('s-shared','m','pr',10,5,0,0,0)")
-        db.execute("INSERT INTO session_model_usage VALUES ('s-shared','m','pr',10,5,0,0,0)")
     return home
 
 
@@ -98,7 +102,6 @@ def _count(db_path: Path, table: str) -> int:
 
 class PurgeModuleTests(unittest.TestCase):
     def setUp(self):
-        import tempfile
         self._tmp = tempfile.TemporaryDirectory()
         self.home = _fixture_home(Path(self._tmp.name))
 
@@ -109,39 +112,51 @@ class PurgeModuleTests(unittest.TestCase):
         result = purge.plan(self.home)
         self.assertFalse(result["commit"])
         self.assertEqual(result["task_runs"], 4)
-        self.assertEqual(result["sessions"], 3)
         self.assertEqual(sorted(result["profiles"]), ["p1", "p2"])
+        self.assertNotIn("sessions", result)
         self.assertEqual(_count(self.home / "kanban" / "boards" / "b1" / "kanban.db", "task_runs"), 4)
 
-    def test_full_commit_empties_runs_and_sessions(self):
+    def test_full_commit_deletes_runs_but_not_sessions(self):
         result = purge.purge(self.home, commit=True)
         self.assertTrue(result["commit"])
         self.assertEqual(result["errors"], [])
         self.assertEqual(_count(self.home / "kanban" / "boards" / "b1" / "kanban.db", "task_runs"), 0)
-        self.assertEqual(_count(self.home / "profiles" / "p1" / "state.db", "sessions"), 0)
-        self.assertEqual(_count(self.home / "profiles" / "p2" / "state.db", "sessions"), 0)
+        # Sessions are never purged — the Core guard protects them.
+        self.assertEqual(_count(self.home / "profiles" / "p1" / "state.db", "sessions"), 2)
+        self.assertEqual(_count(self.home / "profiles" / "p2" / "state.db", "sessions"), 1)
 
-    def test_profile_scope_preserves_out_of_scope(self):
+    def test_profile_scope_deletes_only_that_profile_runs(self):
         result = purge.purge(self.home, profile="p2", commit=True)
         self.assertEqual(result["task_runs"], 1)
         self.assertEqual(result["profiles"], ["p2"])
-        # Only run 3 (p2) is deleted; runs 1, 2, 4 survive.
         self.assertEqual(_count(self.home / "kanban" / "boards" / "b1" / "kanban.db", "task_runs"), 3)
-        # p1's sessions are untouched by a p2-scoped purge.
         self.assertEqual(_count(self.home / "profiles" / "p1" / "state.db", "sessions"), 2)
-        self.assertEqual(_count(self.home / "profiles" / "p2" / "state.db", "sessions"), 0)
 
     def test_time_range_scope(self):
         result = purge.plan(self.home, since=110, until=150)
-        # run2 (started 120) and run3 (started 140) fall in the window.
         self.assertEqual(result["task_runs"], 2)
 
-    def test_safe_session_not_deleted_when_surviving_run_references_it(self):
-        # Purge only run 1 (s-shared) by time; run 4 also references s-shared and
-        # survives, so s-shared must NOT be deleted.
-        result = purge.plan(self.home, since=100, until=110)
-        self.assertEqual(result["task_runs"], 1)
-        self.assertEqual(result["sessions"], 0)  # s-shared still referenced by run 4
+    def test_board_scoped_purge_only_that_board(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = _fixture_two_boards(Path(tmp))
+            result = purge.purge(home, board="b1", commit=True)
+            self.assertEqual(result["task_runs"], 1)
+            self.assertEqual(_count(home / "kanban" / "boards" / "b1" / "kanban.db", "task_runs"), 0)
+            self.assertEqual(_count(home / "kanban" / "boards" / "b2" / "kanban.db", "task_runs"), 1)
+
+    def test_board_delete_failure_reports_errors_and_real_count(self):
+        orig = purge._delete_in
+
+        def flaky(db, table, column, ids):
+            if table == "task_runs":
+                raise OSError("boom")
+            return orig(db, table, column, ids)
+
+        with mock.patch.object(purge, "_delete_in", side_effect=flaky):
+            result = purge.purge(self.home, commit=True)
+        self.assertEqual(len(result["errors"]), 1)
+        self.assertEqual(result["task_runs"], 0)  # actual deleted count, not estimate
+        self.assertEqual(_count(self.home / "kanban" / "boards" / "b1" / "kanban.db", "task_runs"), 4)
 
     def test_invalid_scope_rejected(self):
         with self.assertRaises(ValueError):
@@ -149,44 +164,9 @@ class PurgeModuleTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             purge.plan(self.home, since=200, until=100)
 
-    def test_board_scoped_purge_preserves_shared_session(self):
-        import tempfile
-        with tempfile.TemporaryDirectory() as tmp:
-            home = _fixture_two_boards(Path(tmp))
-            result = purge.purge(home, board="b1", commit=True)
-            self.assertEqual(result["task_runs"], 1)  # only b1's run deleted
-            self.assertEqual(_count(home / "kanban" / "boards" / "b1" / "kanban.db", "task_runs"), 0)
-            self.assertEqual(_count(home / "kanban" / "boards" / "b2" / "kanban.db", "task_runs"), 1)
-            # s-shared is still referenced by b2's run, so it must survive.
-            self.assertEqual(_count(home / "profiles" / "p1" / "state.db", "sessions"), 1)
-
-    def test_board_delete_failure_preserves_its_sessions(self):
-        import tempfile
-        with tempfile.TemporaryDirectory() as tmp:
-            home = _fixture_home(Path(tmp))
-            orig = purge._delete_in
-            calls = {"n": 0}
-
-            def flaky(db, table, column, ids):
-                if table == "task_runs":
-                    calls["n"] += 1
-                    if calls["n"] == 1:
-                        raise OSError("boom")
-                return orig(db, table, column, ids)
-
-            with mock.patch.object(purge, "_delete_in", side_effect=flaky):
-                result = purge.purge(home, commit=True)
-            self.assertEqual(len(result["errors"]), 1)
-            self.assertEqual(result["task_runs"], 0)  # actual deleted count, not estimate
-            # b1's runs survived, so none of its sessions were purged.
-            self.assertEqual(_count(home / "kanban" / "boards" / "b1" / "kanban.db", "task_runs"), 4)
-            self.assertEqual(_count(home / "profiles" / "p1" / "state.db", "sessions"), 2)
-            self.assertEqual(_count(home / "profiles" / "p2" / "state.db", "sessions"), 1)
-
 
 class CommandPurgeTests(unittest.TestCase):
     def setUp(self):
-        import tempfile
         self._tmp = tempfile.TemporaryDirectory()
         self.home = _fixture_home(Path(self._tmp.name))
 
@@ -203,6 +183,20 @@ class CommandPurgeTests(unittest.TestCase):
             self.assertIn("purged", committed)
             self.assertEqual(_count(self.home / "kanban" / "boards" / "b1" / "kanban.db", "task_runs"), 0)
 
+    def test_full_purge_resets_watermark(self):
+        with mock.patch.object(commands, "hermes_home", return_value=self.home), \
+             mock.patch.object(commands.time, "time", return_value=1791777600):
+            commands.handle_overview("--purge --yes", summarise=lambda *a: {})
+        watermark = self.home / "plugin-data" / "kanban-usage" / "usage-baseline.json"
+        self.assertTrue(watermark.is_file())
+        self.assertEqual(json.loads(watermark.read_text(encoding="utf-8"))["since"], 1791777600)
+
+    def test_partial_purge_preserves_watermark(self):
+        with mock.patch.object(commands, "hermes_home", return_value=self.home):
+            commands.handle_overview("--purge --profile p1 --yes", summarise=lambda *a: {})
+        watermark = self.home / "plugin-data" / "kanban-usage" / "usage-baseline.json"
+        self.assertFalse(watermark.is_file())
+
     def test_since_until_override_watermark_window(self):
         calls = []
 
@@ -215,6 +209,30 @@ class CommandPurgeTests(unittest.TestCase):
             commands.handle_overview("--since 100 --until 150", summarise=summarise)
         self.assertEqual(calls, [(100, 150)])
 
+    def test_until_only_does_not_apply_watermark(self):
+        calls = []
+
+        def summarise(home, board, since, until):
+            calls.append((since, until))
+            return {"overall": {}, "boards": {}}
+
+        with mock.patch.object(commands, "hermes_home", return_value=self.home), \
+             mock.patch.object(commands, "_load_baseline", return_value=999):
+            commands.handle_overview("--until 150", summarise=summarise)
+        self.assertEqual(calls, [(None, 150)])
+
+    def test_datetime_local_bound_parses(self):
+        calls = []
+
+        def summarise(home, board, since, until):
+            calls.append((since, until))
+            return {"overall": {}, "boards": {}}
+
+        with mock.patch.object(commands, "hermes_home", return_value=self.home):
+            commands.handle_overview("--since 2026-12-01T10:30", summarise=summarise)
+        from datetime import datetime
+        self.assertEqual(calls[0][0], int(datetime.strptime("2026-12-01T10:30", "%Y-%m-%dT%H:%M").timestamp()))
+
     def test_usage_error_on_bad_time_bound(self):
         with mock.patch.object(commands, "hermes_home", return_value=self.home):
             reply = commands.handle_overview("--since not-a-time", summarise=lambda *a: {})
@@ -226,24 +244,44 @@ class CommandPurgeTests(unittest.TestCase):
         self.assertIn("❌", reply)
         self.assertIn("Usage:", reply)
 
-    def test_until_only_does_not_apply_watermark(self):
-        calls = []
 
-        def summarise(home, board, since, until):
-            calls.append((since, until))
-            return {"overall": {}, "boards": {}}
+class ToolPurgeTests(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.home = _fixture_home(Path(self._tmp.name))
+        self.plugin = _load_plugin_package()
+        self._patch = mock.patch.object(self.plugin.commands, "hermes_home", return_value=self.home)
+        self._patch.start()
 
-        with mock.patch.object(commands, "hermes_home", return_value=self.home), \
-             mock.patch.object(commands, "_load_baseline", return_value=999):
-            commands.handle_overview("--until 150", summarise=summarise)
-        # Explicit upper bound only: full history capped at until, no watermark.
-        self.assertEqual(calls, [(None, 150)])
+    def tearDown(self):
+        self._patch.stop()
+        self._tmp.cleanup()
+
+    def test_purge_tool_dry_run_then_commit(self):
+        handler = self.plugin._purge_summary
+        dry = json.loads(handler({"board": "b1"}))
+        self.assertFalse(dry["commit"])
+        self.assertGreater(dry["task_runs"], 0)
+        self.assertNotIn("sessions", dry)
+        done = json.loads(handler({"board": "b1", "confirm": True}))
+        self.assertTrue(done["commit"])
+        self.assertEqual(_count(self.home / "kanban" / "boards" / "b1" / "kanban.db", "task_runs"), 0)
+
+    def test_purge_tool_full_resets_watermark(self):
+        json.loads(self.plugin._purge_summary({"confirm": True}))
+        watermark = self.home / "plugin-data" / "kanban-usage" / "usage-baseline.json"
+        self.assertTrue(watermark.is_file())
+
+    def test_purge_tool_rejects_bad_args(self):
+        with self.assertRaises(ValueError):
+            self.plugin._purge_summary({"board": "../evil"})
+        with self.assertRaises(ValueError):
+            self.plugin._purge_summary({"read_only": True})
 
 
 @unittest.skipUnless(importlib.util.find_spec("fastapi"), "fastapi required")
 class BackendPurgeTests(unittest.TestCase):
     def setUp(self):
-        import tempfile
         from fastapi import FastAPI
         from fastapi.testclient import TestClient
         self._tmp = tempfile.TemporaryDirectory()
@@ -271,10 +309,21 @@ class BackendPurgeTests(unittest.TestCase):
         dry = self.client.post(prefix + "/usage/purge", json={}).json()
         self.assertFalse(dry["commit"])
         self.assertEqual(dry["task_runs"], 4)
-        self.assertEqual(_count(self.home / "kanban" / "boards" / "b1" / "kanban.db", "task_runs"), 4)
+        self.assertNotIn("sessions", dry)
         done = self.client.post(prefix + "/usage/purge", json={"confirm": True}).json()
         self.assertTrue(done["commit"])
         self.assertEqual(_count(self.home / "kanban" / "boards" / "b1" / "kanban.db", "task_runs"), 0)
+
+    def test_full_purge_resets_watermark_via_endpoint(self):
+        prefix = "/api/plugins/hermes-kanban-capacity"
+        self.client.post(prefix + "/usage/purge", json={"confirm": True})
+        watermark = self.home / "plugin-data" / "kanban-usage" / "usage-baseline.json"
+        self.assertTrue(watermark.is_file())
+
+    def test_scopes_endpoint_lists_boards_and_profiles(self):
+        body = self.client.get("/api/plugins/hermes-kanban-capacity/usage/scopes").json()
+        self.assertIn("b1", body["boards"])
+        self.assertEqual(sorted(body["profiles"]), ["p1", "p2"])
 
     def test_usage_endpoint_honors_period_params(self):
         prefix = "/api/plugins/hermes-kanban-capacity"
@@ -285,11 +334,8 @@ class BackendPurgeTests(unittest.TestCase):
 
     def test_purge_endpoint_rejects_bad_input_with_400(self):
         prefix = "/api/plugins/hermes-kanban-capacity"
-        # Unparseable time bound.
         self.assertEqual(self.client.post(prefix + "/usage/purge", json={"since": "not-a-time"}).status_code, 400)
-        # Invalid profile scope.
         self.assertEqual(self.client.post(prefix + "/usage/purge", json={"profile": "../evil"}).status_code, 400)
-        # since > until (engine ValueError surfaced as 400, not 500).
         self.assertEqual(self.client.post(prefix + "/usage/purge", json={"since": "200", "until": "100"}).status_code, 400)
 
 

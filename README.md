@@ -67,7 +67,7 @@ A direct gateway slash command that renders Kanban worker token usage straight f
 ```
 
 - **Watermark filtering, never deletion (reads)** — The watermark lives at `<HERMES_HOME>/plugin-data/kanban-usage/usage-baseline.json`, survives plugin upgrades and removals, and filters views without modifying Kanban history. `--since`/`--until` bound a query window without moving the watermark.
-- **Purge is the only write path** — `/kanban-usage --purge` deletes usage data for an explicit scope (board / profile / time range). It is dry-run by default and prints the counts that would be deleted; `--yes` commits. It removes the kanban `task_runs` rows in scope and the profile `sessions` / `session_model_usage` rows those runs referenced, deleting a session only when no surviving run references it, so a shared session is never stripped from a run that stays. The read engine itself remains strictly read-only.
+- **Purge is the only write path** — `/kanban-usage --purge` deletes kanban `task_runs` run history for an explicit scope (board / profile / time range); dry-run by default and prints the counts that would be deleted, `--yes` commits. It removes **run rows only** — profile `sessions` are never touched (a Core delete guard protects sessions that carry gateway runtime ledger rows), and the report still empties because it joins runs to sessions. A **full** purge (no scope) also moves the watermark to now so usage re-aggregates from the commit point; a **partial** purge preserves the watermark so surviving boards/profiles stay visible. The `kanban_usage_purge` tool and the dashboard Usage tab expose the same scoped purge. The read engine itself remains strictly read-only.
 - **Explicit coverage semantics** — Processed tokens are grouped by profile, `provider/model`, and board as `read` (full context consumed per model call, cache included) and `write` (generated output) — the only magnitude comparable across providers that split cache differently. Model rows add a cache-hit share, rendered `unknown` whenever the provider reports no cache split or the row is a bridge estimate. Runs without attributable tokens are labeled *unobserved* with explicit missingness reasons (such as `worker_session_id_missing`, `session_not_found`, or `duplicate_worker_session`) — unknown usage is never reported as zero.
 
 Example output from a seeded two-board home:
@@ -91,13 +91,15 @@ Unobserved reason: worker session id missing 1
    read 3,360,000 · write 86,000 · runs 1
 ```
 
-### 4. `kanban_usage_summary` Tool & `usage-report` Skill
+### 4. Agent Tools — `kanban_usage_summary`, `kanban_usage_purge` & the `usage-report` Skill
 
-Exposes the same in-process, bounded read-only usage engine (`local_usage.py`, schema `kanban-usage-read-v3`) to agent sessions:
+`kanban_usage_summary` exposes the same in-process, bounded read-only usage engine (`local_usage.py`, schema `kanban-usage-read-v3`) to agent sessions:
 
-- Requires `read_only: true` and supports optional `board`, `since`, and `until` (`YYYY-MM-DD` or epoch seconds) filters without ever moving the `/kanban-usage` watermark.
+- Requires `read_only: true` and supports optional `board`, `since`, and `until` (`YYYY-MM-DD`, `datetime-local`, or epoch seconds) filters without ever moving the `/kanban-usage` watermark.
 - Enforces strict read caps (boards, runs per board, payload size) and fails visibly rather than returning silent partial totals.
 - Reads usage exclusively from Hermes Core state (Kanban `task_runs` joined to profile `state.db`) with no plugin-to-plugin file coupling; model rows for host-declared bridge providers (the `bridge_providers` plugin setting) are adapter-local estimates and render with an `(estimate)` marker.
+
+`kanban_usage_purge` is the write-path counterpart: it deletes kanban `task_runs` run history for an optional `board` / `profile` / `since` / `until` scope, dry-run unless `confirm: true`, and a full purge (no scope) with `confirm` also resets the watermark. Profile `sessions` are never touched.
 
 ## Install
 
@@ -159,16 +161,17 @@ For transparency before installing:
 - **Read access**: Opens Kanban SQLite databases (`kanban.db`, `kanban/boards/*/kanban.db`) and profile session databases (`profiles/*/state.db`) in read-only mode (`mode=ro`), reads Hermes/profile `config.yaml` files (plus `backups/config/config.yaml.good.*`, `gateway.pid`, `gateway_state.json`, and `plugin-data/kanban-pool-admission/instances/*.json` markers), and on Linux reads `/proc/<pid>/stat`, `/proc/locks`, and `/proc/uptime` to verify live enforcement markers and match the dispatcher lock holder's boot config (never `/proc/<pid>/environ`).
 - **Write access**:
   - `config.yaml` — only whitelisted `kanban.*` keys on explicit pane saves, through Hermes Core's canonical config writer.
-  - `<HERMES_HOME>/plugin-data/kanban-usage/usage-baseline.json` — only on explicit `/kanban-usage --reset`.
+  - `<HERMES_HOME>/plugin-data/kanban-usage/usage-baseline.json` — only on explicit `/kanban-usage --reset`, or on a committed **full** `--purge` (command, `kanban_usage_purge` tool, or dashboard) that resets the watermark to now.
+  - Kanban `task_runs` rows — only on an explicit, committed `--purge` / `kanban_usage_purge` / dashboard purge for the chosen scope. Profile `sessions` are never written.
 - **What it never does**: No runtime patching, wrapping, or rebinding of Hermes Core functions (enforcement of `kanban.worker_resources` is delegated to an optional host-side adapter — see [docs/ENFORCEMENT_MARKER.md](docs/ENFORCEMENT_MARKER.md)); no outbound network calls, no telemetry or analytics, no stored credentials, no shell command execution, no background daemon processes, and no preemption or direct mutation of Kanban task state.
 
 ## Documentation & layout
 
 | Path | Description |
 | --- | --- |
-| `plugin.yaml`, `__init__.py` | Plugin manifest and registration (`/kanban-usage`, `kanban_usage_summary`, `usage-report`) |
+| `plugin.yaml`, `__init__.py` | Plugin manifest and registration (`/kanban-usage`, `kanban_usage_summary`, `kanban_usage_purge`, `usage-report`) |
 | `admission.py` | Pure `kanban.worker_resources` membership + usage semantics (read-only; consumed by the pane — no Core patching) |
-| `commands.py`, `local_usage.py` | Zero-LLM `/kanban-usage` handler and bounded read-only usage engine |
+| `commands.py`, `local_usage.py`, `purge.py` | Zero-LLM `/kanban-usage` handler, bounded read-only usage engine, and the scoped `task_runs` purge write path |
 | `desktop/` | Desktop Plugin SDK half (`plugin.js`) — the native Webapp/Desktop pane on Hermes >= 1.0 (opt-in via Capabilities → Plugins); reaches the shared backend router via `ctx.rest`, inert on older cores |
 | `dashboard/` | Shared backend router (`plugin_api.py`) + legacy dashboard tab for older cores (`manifest.json`, pre-built `dist/`) |
 | `skills/usage-report/` | Agent skill contract for read-only usage reporting |

@@ -961,11 +961,13 @@ async function runTests() {
     console.log('Usage tab envelope, cache-hit invariants and fail-open rendering passed.');
   }
 
-  // Issue #27 — Usage tab period window and purge control: Apply refetches
-  // /usage with only the non-empty bounds; the watermark label still renders
-  // with no explicit window; Purge dry-runs first and shows the endpoint's
-  // counts, Confirm re-POSTs with confirm:true and shows the committed
-  // counts; errors[] render verbatim when present.
+  // Issue #27 — Usage tab period window and purge control: From/To are
+  // native datetime-local pickers; Apply refetches /usage with only the
+  // non-empty bounds; the board/profile dropdowns come from /usage/scopes
+  // and scope the purge; Purge dry-runs first and shows the endpoint's
+  // task_runs count and affected profiles (no sessions field anymore),
+  // Confirm re-POSTs the captured scope with confirm:true; errors[] render
+  // verbatim when present.
   {
     const purgeBodies = [];
     const usageUrls = [];
@@ -978,14 +980,20 @@ async function runTests() {
           return {
             schema_id: 'kanban-usage-purge-v1',
             commit: body.confirm === true,
-            scope: { board: null, profile: null, since: body.since || null, until: body.until || null },
+            scope: {
+              board: body.board || null,
+              profile: body.profile || null,
+              since: body.since || null,
+              until: body.until || null,
+            },
             boards: ['test-board'],
             task_runs: 3,
-            sessions: 2,
-            session_model_usage_rows: 5,
             profiles: ['tester-1'],
             errors: body.confirm === true ? ['test-board: sqlite3.Error: disk I/O error'] : [],
           };
+        }
+        if (url.endsWith('/usage/scopes')) {
+          return { boards: ['test-board', 'other-board'], profiles: ['tester-1', 'tester-2'] };
         }
         if (url.indexOf('/usage') >= 0) {
           usageUrls.push(url);
@@ -998,40 +1006,72 @@ async function runTests() {
     const fromInput = document.getElementById('hkc-usage-from');
     const toInput = document.getElementById('hkc-usage-to');
     assert(fromInput && toInput, 'From/To period inputs render');
+    assert.strictEqual(fromInput.getAttribute('type'), 'datetime-local', 'From is a native datetime-local picker');
+    assert.strictEqual(toInput.getAttribute('type'), 'datetime-local', 'To is a native datetime-local picker');
+    const boardSelect = document.getElementById('hkc-usage-board');
+    const profileSelect = document.getElementById('hkc-usage-profile');
+    assert(boardSelect && profileSelect, 'board/profile scope dropdowns render');
+    assert.deepStrictEqual(
+      [...boardSelect.options].map((option) => option.value),
+      ['', 'test-board', 'other-board'],
+      'the board dropdown leads with All and lists the /usage/scopes boards');
+    assert.deepStrictEqual(
+      [...profileSelect.options].map((option) => option.value),
+      ['', 'tester-1', 'tester-2'],
+      'the profile dropdown leads with All and lists the /usage/scopes profiles');
+    assert.strictEqual(boardSelect.value, '', 'board starts unscoped (All)');
     assert(buttonByText('Apply window'), 'Apply button renders');
     assert(document.body.textContent.includes('since 2026-11-30T02:07:22'),
       'watermark window label renders with no explicit window');
-    await act(async () => setInputValue(fromInput, '1795972042'));
-    await act(async () => setInputValue(toInput, '2026-12-01'));
+    await act(async () => setInputValue(fromInput, '2026-11-28T09:00'));
+    await act(async () => setInputValue(toInput, '2026-12-01T18:30'));
     await act(async () => buttonByText('Apply window').dispatchEvent(new window.MouseEvent('click', { bubbles: true })));
     const bounded = usageUrls[usageUrls.length - 1];
-    assert(bounded.indexOf('since=1795972042') >= 0 && bounded.indexOf('until=2026-12-01') >= 0,
-      'Apply sends both bounds: ' + bounded);
-    assert(document.body.textContent.includes('since 1795972042'),
+    assert(bounded.indexOf('since=2026-11-28T09%3A00') >= 0 && bounded.indexOf('until=2026-12-01T18%3A30') >= 0,
+      'Apply sends both datetime-local bounds: ' + bounded);
+    assert(document.body.textContent.includes('since 2026-11-28T09:00'),
       'explicit window label replaces the watermark label');
+    // Scope the purge to one board and profile, then dry-run.
+    await act(async () => {
+      boardSelect.value = 'other-board';
+      boardSelect.dispatchEvent(new window.Event('change', { bubbles: true }));
+    });
+    await act(async () => {
+      profileSelect.value = 'tester-2';
+      profileSelect.dispatchEvent(new window.Event('change', { bubbles: true }));
+    });
     await act(async () => buttonByText('Purge usage').dispatchEvent(new window.MouseEvent('click', { bubbles: true })));
-    assert(document.body.textContent.includes('Would purge 3 runs, 2 sessions'),
-      'dry-run counts render verbatim');
+    const purgeStatus = document.querySelector('.hkc-usage-purge [role="status"]');
+    assert(purgeStatus && purgeStatus.textContent.includes('Would purge 3 runs')
+      && purgeStatus.textContent.includes('tester-1'),
+      'the dry-run shows the task_runs count and the affected profiles');
+    assert(purgeStatus && !purgeStatus.textContent.includes('session'),
+      'the purge result renders no sessions count');
     assert.strictEqual(purgeBodies.length, 1);
     assert.strictEqual(purgeBodies[0].confirm, undefined, 'dry-run omits confirm');
-    assert.strictEqual(purgeBodies[0].since, '1795972042');
-    assert.strictEqual(purgeBodies[0].until, '2026-12-01', 'purge scopes to the applied window');
+    assert.strictEqual(purgeBodies[0].board, 'other-board', 'the dry-run sends the board scope');
+    assert.strictEqual(purgeBodies[0].profile, 'tester-2', 'the dry-run sends the profile scope');
+    assert.strictEqual(purgeBodies[0].since, '2026-11-28T09:00');
+    assert.strictEqual(purgeBodies[0].until, '2026-12-01T18:30', 'purge scopes to the applied window');
     assert(buttonByText('Confirm purge'), 'Confirm purge appears after a dry run');
     await act(async () => buttonByText('Confirm purge').dispatchEvent(new window.MouseEvent('click', { bubbles: true })));
-    assert(document.body.textContent.includes('Purged 3 runs, 2 sessions'),
+    assert(document.body.textContent.includes('Purged 3 runs'),
       'committed counts render verbatim');
     assert.strictEqual(purgeBodies.length, 2);
     assert.strictEqual(purgeBodies[1].confirm, true, 'confirm re-POSTs with confirm:true');
+    assert.strictEqual(purgeBodies[1].board, 'other-board', 'confirm re-sends the captured board scope');
+    assert.strictEqual(purgeBodies[1].profile, 'tester-2', 'confirm re-sends the captured profile scope');
+    assert.strictEqual(purgeBodies[1].since, '2026-11-28T09:00', 'confirm re-sends the captured window');
     assert(document.body.textContent.includes('test-board: sqlite3.Error: disk I/O error'),
       'errors[] render when present');
     await unmount(mounted.root);
     console.log('Issue #27 period window and purge control passed.');
   }
 
-  // Issue #27 review regression: changing or clearing the period window
-  // invalidates a pending purge dry-run — the Confirm purge button
-  // disappears so a stale scope (especially full history) can never be
-  // committed by a second click.
+  // Issue #27 review regression: changing the period window or either purge
+  // scope invalidates a pending dry-run — the Confirm purge button
+  // disappears so a stale scope (especially full history or a widened
+  // board) can never be committed by a second click.
   {
     const purgeBodies = [];
     const mounted = await mount({
@@ -1043,14 +1083,20 @@ async function runTests() {
           return {
             schema_id: 'kanban-usage-purge-v1',
             commit: body.confirm === true,
-            scope: { board: null, profile: null, since: body.since || null, until: body.until || null },
+            scope: {
+              board: body.board || null,
+              profile: body.profile || null,
+              since: body.since || null,
+              until: body.until || null,
+            },
             boards: ['test-board'],
             task_runs: 3,
-            sessions: 2,
-            session_model_usage_rows: 5,
             profiles: ['tester-1'],
             errors: [],
           };
+        }
+        if (url.endsWith('/usage/scopes')) {
+          return { boards: ['test-board', 'other-board'], profiles: ['tester-1', 'tester-2'] };
         }
         if (url.indexOf('/usage') >= 0) return minimalUsagePayload();
         return makePayload();
@@ -1059,21 +1105,41 @@ async function runTests() {
     await openTab('Usage');
     const fromInput = document.getElementById('hkc-usage-from');
     const toInput = document.getElementById('hkc-usage-to');
-    await act(async () => setInputValue(fromInput, '1795972042'));
-    await act(async () => setInputValue(toInput, '2026-12-01'));
+    const boardSelect = document.getElementById('hkc-usage-board');
+    const profileSelect = document.getElementById('hkc-usage-profile');
+    await act(async () => setInputValue(fromInput, '2026-11-28T09:00'));
+    await act(async () => setInputValue(toInput, '2026-12-01T18:30'));
     await act(async () => buttonByText('Apply window').dispatchEvent(new window.MouseEvent('click', { bubbles: true })));
     await act(async () => buttonByText('Purge usage').dispatchEvent(new window.MouseEvent('click', { bubbles: true })));
     assert(buttonByText('Confirm purge'), 'Confirm purge appears after a dry run');
     // Editing the From bound invalidates the pending dry-run before Apply.
-    await act(async () => setInputValue(fromInput, '1795972043'));
+    await act(async () => setInputValue(fromInput, '2026-11-28T09:30'));
     assert(!buttonByText('Confirm purge'),
       'changing the period window removes the Confirm purge button');
     // A fresh dry-run under the same applied window restores it, still
     // scoped to the applied window (the draft edit was never applied).
     await act(async () => buttonByText('Purge usage').dispatchEvent(new window.MouseEvent('click', { bubbles: true })));
     assert(buttonByText('Confirm purge'), 'Confirm purge reappears after a fresh dry run');
-    assert.strictEqual(purgeBodies[1].since, '1795972042',
+    assert.strictEqual(purgeBodies[1].since, '2026-11-28T09:00',
       'the fresh dry-run scopes to the applied window, not the draft edit');
+    // Changing either scope dropdown invalidates the pending dry-run too.
+    await act(async () => {
+      boardSelect.value = 'other-board';
+      boardSelect.dispatchEvent(new window.Event('change', { bubbles: true }));
+    });
+    assert(!buttonByText('Confirm purge'),
+      'changing the board scope removes the Confirm purge button');
+    await act(async () => {
+      profileSelect.value = 'tester-2';
+      profileSelect.dispatchEvent(new window.Event('change', { bubbles: true }));
+    });
+    assert(!buttonByText('Confirm purge'),
+      'changing the profile scope removes the Confirm purge button');
+    // A fresh dry-run carries the new scope into the next confirm.
+    await act(async () => buttonByText('Purge usage').dispatchEvent(new window.MouseEvent('click', { bubbles: true })));
+    assert(buttonByText('Confirm purge'), 'Confirm purge reappears after the scope change');
+    assert.strictEqual(purgeBodies[2].board, 'other-board');
+    assert.strictEqual(purgeBodies[2].profile, 'tester-2');
     // Clearing the window entirely removes it again: a full-history scope
     // can never be committed from a stale dry-run.
     await act(async () => setInputValue(fromInput, ''));

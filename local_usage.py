@@ -468,12 +468,12 @@ def parse_since(value: str) -> int:
     if value.isdigit():
         return int(value)
     from datetime import datetime as _dt
-    for fmt in ("%Y-%m-%dT%H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d"):
+    for fmt in ("%Y-%m-%dT%H:%M:%S", "%Y-%m-%dT%H:%M", "%Y-%m-%d %H:%M", "%Y-%m-%d"):
         try:
             return int(_dt.strptime(value, fmt).timestamp())
         except ValueError:
             continue
-    raise ValueError("invalid --since (epoch seconds or YYYY-MM-DD[ HH:MM])")
+    raise ValueError("invalid --since (epoch seconds, YYYY-MM-DD, or datetime-local)")
 
 
 def main(argv: list[str] | None = None) -> int:
