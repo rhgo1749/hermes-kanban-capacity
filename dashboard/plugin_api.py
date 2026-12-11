@@ -931,11 +931,16 @@ def get_usage(since: Optional[str] = None, until: Optional[str] = None) -> dict[
     try:
         usage = _load_usage()
         # An explicit ?since/?until overrides the watermark window for a bounded
-        # query; the watermark itself is never moved by a read.
-        lower = watermark["since"]
+        # read; the watermark itself is never moved by a read. An explicit upper
+        # bound with no lower bound reads full history capped at ``until`` — the
+        # watermark is never applied as a hidden lower bound that could exceed it.
+        upper = usage.parse_since(until) if until is not None else None
         if since is not None:
             lower = usage.parse_since(since)
-        upper = usage.parse_since(until) if until is not None else None
+        elif upper is not None:
+            lower = None
+        else:
+            lower = watermark["since"]
         report = usage.summarise(_aggregation_home(home), None, lower, upper)
     except Exception as exc:  # read fail-open: a report is never fabricated or zeroed
         return {
@@ -964,18 +969,26 @@ def post_usage_purge(request: Request, payload: Any = Body(...)) -> dict[str, An
     profile = payload.get("profile")
     if board is not None and (not isinstance(board, str) or not usage.BOARD_RE.fullmatch(board)):
         raise HTTPException(status_code=400, detail="invalid board scope")
+    if profile is not None and (not isinstance(profile, str) or not usage.PROFILE_RE.fullmatch(profile)):
+        raise HTTPException(status_code=400, detail="invalid profile scope")
     bounds: list[int | None] = []
     for key in ("since", "until"):
         value = payload.get(key)
         if value is not None and not isinstance(value, str):
             raise HTTPException(status_code=400, detail="time bounds must be epoch or date strings")
-        bounds.append(usage.parse_since(value) if value is not None else None)
+        try:
+            bounds.append(usage.parse_since(value) if value is not None else None)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)[:200]) from exc
     since, until = bounds
     confirm = payload.get("confirm") is True
     try:
         return _load_purge().purge(
             _aggregation_home(home), board, profile, since, until, commit=confirm
         )
+    except ValueError as exc:
+        # since > until, board not found, bad scope — a client error, not a server fault.
+        raise HTTPException(status_code=400, detail=str(exc)[:200]) from exc
     except Exception as exc:
         raise HTTPException(
             status_code=500, detail=f"purge failed: {type(exc).__name__}: {exc}"[:300]

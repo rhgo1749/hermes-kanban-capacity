@@ -156,6 +156,9 @@ def _parse_args(tokens: list[str]) -> dict[str, Any]:
             out["error"] = USAGE_HINT
             return out
         i += 1
+    if not out["want_purge"] and (out["profile"] is not None or out["want_yes"]):
+        # --profile/--yes only mean something alongside --purge.
+        out["error"] = USAGE_HINT
     return out
 
 
@@ -369,6 +372,11 @@ def handle_overview(args: str, *, summarise: Callable[..., dict[str, Any]],
         since = _load_baseline(home)
     if since_bound is not None:
         since = since_bound
+    elif until_bound is not None:
+        # An explicit upper bound with no lower bound reads full history capped
+        # at ``until``; never apply the watermark as a hidden lower bound that
+        # could exceed ``until`` and fail the window.
+        since = None
     try:
         data = summarise(aggregation_home(), board, since, until_bound)
     except (ImportError, OSError, ValueError, RuntimeError, sqlite3.Error) as exc:
@@ -411,5 +419,5 @@ def _render_purge(result: dict[str, Any]) -> str:
     if errors:
         lines += ["", "**⚠️ Errors:**"] + ["- " + _label(e) for e in errors]
     if not result.get("commit"):
-        lines += ["", "Dry-run only — add ``--yes`` to commit the deletion."]
+        lines += ["", "Dry-run only — add `--yes` to commit the deletion."]
     return _clip("\n".join(lines))

@@ -11,9 +11,11 @@ derived from for an explicit scope:
 
 A session is deleted only when EVERY run referencing it is itself purged, so a
 surviving run never loses its token attribution to a shared session. The
-reference set is therefore built from ALL runs, while the purge target is the
-time/profile-scoped subset. Dry-run is the default: it reports the counts that
-WOULD be deleted and touches nothing.
+reference set is therefore built from ALL boards' runs (a board-scoped purge
+must not strip a session another board still references), while the purge
+target is the board/time/profile-scoped subset. Dry-run is the default and
+opens every database read-only; ``commit=True`` performs the deletes and
+returns the rows actually removed.
 """
 from __future__ import annotations
 
@@ -23,9 +25,13 @@ import sqlite3
 import sys
 from contextlib import closing
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 SCHEMA_ID = "kanban-usage-purge-v1"
+
+#: SQLite binds at most SQLITE_MAX_VARIABLE_NUMBER placeholders per statement
+#: (999 on modern builds); chunk IN-lists well below that.
+IN_CHUNK = 500
 
 #: The read engine ships beside this module; load it by path so purge works
 #: whether this file is imported as a package member or standalone (the same
@@ -47,6 +53,16 @@ def _usage():
     return module
 
 
+def _connect_read(path: Path) -> sqlite3.Connection:
+    """Read-only connection: a dry-run must not create WAL/SHM or touch bytes."""
+    if not path.is_file():
+        raise ValueError("source database unavailable: " + str(path))
+    db = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=5)
+    db.row_factory = sqlite3.Row
+    db.execute("PRAGMA query_only=ON")
+    return db
+
+
 def _connect_write(path: Path) -> sqlite3.Connection:
     if not path.is_file():
         raise ValueError("source database unavailable: " + str(path))
@@ -57,6 +73,34 @@ def _connect_write(path: Path) -> sqlite3.Connection:
 
 def _columns(db: sqlite3.Connection, name: str) -> set[str]:
     return {str(row[1]) for row in db.execute("PRAGMA table_info(" + name + ")")}
+
+
+def _chunks(items: list, size: int = IN_CHUNK) -> Iterator[list]:
+    for i in range(0, len(items), size):
+        yield items[i:i + size]
+
+
+def _count_in(db: sqlite3.Connection, table: str, column: str, ids: list) -> int:
+    total = 0
+    for chunk in _chunks(ids):
+        placeholders = ",".join("?" for _ in chunk)
+        total += db.execute(
+            "SELECT COUNT(*) FROM " + table + " WHERE " + column + " IN (" + placeholders + ")",
+            chunk,
+        ).fetchone()[0]
+    return total
+
+
+def _delete_in(db: sqlite3.Connection, table: str, column: str, ids: list) -> int:
+    total = 0
+    for chunk in _chunks(ids):
+        placeholders = ",".join("?" for _ in chunk)
+        cursor = db.execute(
+            "DELETE FROM " + table + " WHERE " + column + " IN (" + placeholders + ")", chunk
+        )
+        if cursor.rowcount and cursor.rowcount > 0:
+            total += cursor.rowcount
+    return total
 
 
 def _matches_time(started: object, ended: object,
@@ -97,25 +141,29 @@ def _run_session_id(metadata: object) -> str | None:
 
 def _scan(home: Path, board: str | None, profile: str | None,
           since: int | None, until: int | None):
-    """Read every run in scope's boards once.
+    """Read every board's runs once, read-only.
 
-    Returns ``(inventory, target_by_board, references)`` where ``references``
-    maps ``(profile, session_id)`` to the set of ``(board, run_id)`` keys that
-    reference it across ALL runs, and ``target_by_board`` holds the purge-target
-    run ids per board (time + profile scoped).
+    Returns ``(target_by_board, references, board_paths)``. ``references`` maps
+    ``(profile, session_id)`` to the ``(board, run_id)`` keys referencing it
+    across ALL boards, so a board-scoped purge never strips a session another
+    board still references. ``target_by_board`` holds the purge-target run ids
+    per board (board + time + profile scoped).
     """
     usage = _usage()
     inventory = usage.boards(home)
     if board is not None:
-        inventory = [item for item in inventory if item[0] == board]
-        if not inventory:
+        if not usage.BOARD_RE.fullmatch(board):
+            raise ValueError("invalid board name")
+        if board not in {slug for slug, _ in inventory}:
             raise ValueError("board not found")
 
     target_by_board: dict[str, set[int]] = {}
     references: dict[tuple[str, str], set[tuple[str, int]]] = {}
+    board_paths: dict[str, Path] = {}
     cap = usage.MAX_RUNS_PER_BOARD
     for slug, path in inventory:
-        with closing(_connect_write(path)) as db:
+        board_paths[slug] = path
+        with closing(_connect_read(path)) as db:
             available = _columns(db, "task_runs")
             if not {"id", "profile", "metadata", "started_at", "ended_at"}.issubset(available):
                 raise ValueError("task_runs telemetry schema unavailable")
@@ -124,21 +172,23 @@ def _scan(home: Path, board: str | None, profile: str | None,
             ).fetchall()
         if len(rows) > cap:
             raise ValueError("run count exceeds limit; refusing partial purge")
-        targets: set[int] = set()
         for row in rows:
-            run_id = row["id"]
             raw_profile = str(row["profile"] or "")
-            key = (slug, run_id)
+            key = (slug, row["id"])
             sid = _run_session_id(row["metadata"])
             if sid is not None:
                 references.setdefault((raw_profile, sid), set()).add(key)
-            in_time = _matches_time(row["started_at"], row["ended_at"], since, until)
-            in_profile = profile is None or raw_profile == profile
-            if in_time and in_profile:
-                targets.add(run_id)
+        if board is not None and slug != board:
+            continue
+        targets: set[int] = set()
+        for row in rows:
+            raw_profile = str(row["profile"] or "")
+            if _matches_time(row["started_at"], row["ended_at"], since, until) \
+                    and (profile is None or raw_profile == profile):
+                targets.add(row["id"])
         if targets:
             target_by_board[slug] = targets
-    return inventory, target_by_board, references
+    return target_by_board, references, board_paths
 
 
 def _deletable_sessions(references, target_by_board) -> dict[str, list[str]]:
@@ -150,10 +200,7 @@ def _deletable_sessions(references, target_by_board) -> dict[str, list[str]]:
     return deletable
 
 
-def plan(home: Path, board: str | None = None, profile: str | None = None,
-         since: int | None = None, until: int | None = None) -> dict[str, Any]:
-    """Compute what a purge would delete, without touching any database."""
-    usage = _usage()
+def _validate_scope(usage, board, profile, since, until) -> None:
     for name, value in (("since", since), ("until", until)):
         if value is not None and (type(value) is not int or value < 0):
             raise ValueError("invalid " + name + " time bound")
@@ -164,7 +211,13 @@ def plan(home: Path, board: str | None = None, profile: str | None = None,
     if profile is not None and not usage.PROFILE_RE.fullmatch(profile):
         raise ValueError("invalid profile name")
 
-    _inventory, target_by_board, references = _scan(home, board, profile, since, until)
+
+def plan(home: Path, board: str | None = None, profile: str | None = None,
+         since: int | None = None, until: int | None = None) -> dict[str, Any]:
+    """Compute what a purge would delete, without touching any database."""
+    usage = _usage()
+    _validate_scope(usage, board, profile, since, until)
+    target_by_board, references, _board_paths = _scan(home, board, profile, since, until)
     deletable = _deletable_sessions(references, target_by_board)
 
     sessions_count = 0
@@ -172,21 +225,17 @@ def plan(home: Path, board: str | None = None, profile: str | None = None,
     profiles_purged: list[str] = []
     profiles_root = home / "profiles"
     for prof, sids in sorted(deletable.items()):
+        if not usage.PROFILE_RE.fullmatch(prof):
+            continue
         state_db = profiles_root / prof / "state.db"
         if not state_db.is_file():
             continue
-        with closing(_connect_write(state_db)) as db:
+        with closing(_connect_read(state_db)) as db:
             if "id" not in _columns(db, "sessions"):
                 continue
-            placeholders = ",".join("?" for _ in sids)
-            sessions_count += db.execute(
-                "SELECT COUNT(*) FROM sessions WHERE id IN (" + placeholders + ")", sids
-            ).fetchone()[0]
+            sessions_count += _count_in(db, "sessions", "id", sids)
             if {"session_id"}.issubset(_columns(db, "session_model_usage")):
-                model_usage_count += db.execute(
-                    "SELECT COUNT(*) FROM session_model_usage WHERE session_id IN ("
-                    + placeholders + ")", sids
-                ).fetchone()[0]
+                model_usage_count += _count_in(db, "session_model_usage", "session_id", sids)
         profiles_purged.append(prof)
 
     return {
@@ -205,43 +254,55 @@ def plan(home: Path, board: str | None = None, profile: str | None = None,
 def purge(home: Path, board: str | None = None, profile: str | None = None,
           since: int | None = None, until: int | None = None,
           commit: bool = False) -> dict[str, Any]:
-    """Dry-run by default; ``commit=True`` performs the deletes."""
+    """Dry-run by default; ``commit=True`` performs the deletes.
+
+    On commit the returned counts are the rows ACTUALLY removed (summed
+    ``cursor.rowcount``), not the dry-run estimate. A board whose
+    ``DELETE FROM task_runs`` fails has its run ids dropped from the target set
+    before sessions are recomputed, so a partially-failed purge never orphans a
+    session that a surviving run still references.
+    """
+    usage = _usage()
+    _validate_scope(usage, board, profile, since, until)
     result = plan(home, board, profile, since, until)
     if not commit:
         return result
 
     errors: list[str] = []
-    _inventory, target_by_board, references = _scan(home, board, profile, since, until)
-    deletable = _deletable_sessions(references, target_by_board)
-    inventory = dict(_inventory)
+    target_by_board, references, board_paths = _scan(home, board, profile, since, until)
 
-    for slug, ids in target_by_board.items():
+    deleted_runs = 0
+    for slug in sorted(target_by_board):
+        ids = sorted(target_by_board[slug])
         try:
-            with closing(_connect_write(inventory[slug])) as db, db:
-                placeholders = ",".join("?" for _ in ids)
-                db.execute(
-                    "DELETE FROM task_runs WHERE id IN (" + placeholders + ")", sorted(ids)
-                )
+            with closing(_connect_write(board_paths[slug])) as db, db:
+                deleted_runs += _delete_in(db, "task_runs", "id", ids)
         except (OSError, sqlite3.Error) as exc:
             errors.append(f"{slug}: {type(exc).__name__}: {exc}")
+            # This board's runs survived; drop them so its sessions are not purged.
+            del target_by_board[slug]
 
+    deletable = _deletable_sessions(references, target_by_board)
+    deleted_sessions = 0
+    deleted_model_rows = 0
     profiles_root = home / "profiles"
     for prof, sids in sorted(deletable.items()):
+        if not usage.PROFILE_RE.fullmatch(prof):
+            continue
         state_db = profiles_root / prof / "state.db"
         if not state_db.is_file():
             continue
         try:
             with closing(_connect_write(state_db)) as db, db:
-                placeholders = ",".join("?" for _ in sids)
                 if {"session_id"}.issubset(_columns(db, "session_model_usage")):
-                    db.execute(
-                        "DELETE FROM session_model_usage WHERE session_id IN ("
-                        + placeholders + ")", sids
-                    )
-                db.execute("DELETE FROM sessions WHERE id IN (" + placeholders + ")", sids)
+                    deleted_model_rows += _delete_in(db, "session_model_usage", "session_id", sids)
+                deleted_sessions += _delete_in(db, "sessions", "id", sids)
         except (OSError, sqlite3.Error) as exc:
             errors.append(f"{prof}: {type(exc).__name__}: {exc}")
 
     result["commit"] = True
+    result["task_runs"] = deleted_runs
+    result["sessions"] = deleted_sessions
+    result["session_model_usage_rows"] = deleted_model_rows
     result["errors"] = errors
     return result

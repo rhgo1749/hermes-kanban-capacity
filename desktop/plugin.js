@@ -1311,6 +1311,9 @@ function CapacityPage(props) {
   const [purgeResult, setPurgeResult] = useState(null)
   const [purgeBusy, setPurgeBusy] = useState(false)
   const [purgeError, setPurgeError] = useState(null)
+  // Issue #27 review: the scope captured by the last dry-run; Confirm
+  // re-sends exactly this scope, never a window that changed in between.
+  const [purgeScope, setPurgeScope] = useState(null)
   const queryClient = useQueryClient()
 
   const limitsQuery = useQuery({
@@ -1455,12 +1458,23 @@ function CapacityPage(props) {
     }
   }
 
+  // Issue #27 review: any period-window change invalidates a pending
+  // purge dry-run — its result (and the Confirm button) and its captured
+  // scope — so a stale scope, especially a full-history one, can never be
+  // committed by a second click.
+  const invalidatePurge = function () {
+    setPurgeResult(null)
+    setPurgeError(null)
+    setPurgeScope(null)
+  }
+
   // Apply refetches with the bounded window; empty bounds clear it back to
   // the watermark window. The query key carries the window, so setting it
   // refetches /usage with ?since/&until.
   const applyUsageWindow = function () {
     const next = { since: usageFrom.trim(), until: usageTo.trim() }
     setUsageWindow(next.since || next.until ? next : null)
+    invalidatePurge()
   }
 
   // Issue #27: purge is a mutation — dry-run first (the endpoint deletes
@@ -1469,15 +1483,23 @@ function CapacityPage(props) {
   const runPurge = function (confirm) {
     setPurgeBusy(true)
     setPurgeError(null)
+    // Issue #27 review: Confirm commits the exact scope of the last
+    // dry-run; a dry-run captures its scope so the second click can never
+    // widen it to a window that changed in between.
+    const scope = confirm && purgeScope ? purgeScope : {
+      since: (usageWindow && usageWindow.since) || '',
+      until: (usageWindow && usageWindow.until) || '',
+    }
     purgeMutation.mutate(
       {
-        since: usageWindow && usageWindow.since,
-        until: usageWindow && usageWindow.until,
+        since: scope.since,
+        until: scope.until,
         confirm: confirm,
       },
       {
         onSuccess: function (payload) {
           setPurgeResult(payload)
+          if (!confirm) setPurgeScope({ since: scope.since, until: scope.until })
           // A committed purge changed the data the report reads; refetch so
           // the tab never shows pre-purge numbers as current.
           if (confirm) usageQuery.refetch()
@@ -1521,8 +1543,10 @@ function CapacityPage(props) {
         from: usageFrom,
         to: usageTo,
         busy: usageQuery.isFetching || purgeBusy,
-        onFrom: setUsageFrom,
-        onTo: setUsageTo,
+        // Issue #27 review: editing a bound invalidates any pending
+        // dry-run before Apply even lands the new window.
+        onFrom: function (value) { setUsageFrom(value); invalidatePurge() },
+        onTo: function (value) { setUsageTo(value); invalidatePurge() },
         onApply: applyUsageWindow,
       }),
       jsx(UsagePurgePanel, {

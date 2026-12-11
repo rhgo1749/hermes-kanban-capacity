@@ -66,6 +66,31 @@ def _fixture_home(path: Path) -> Path:
     return home
 
 
+def _fixture_two_boards(path: Path) -> Path:
+    """Two boards whose runs reference the SAME session, plus one private run."""
+    home = path
+    for slug in ("b1", "b2"):
+        board = home / "kanban" / "boards" / slug
+        board.mkdir(parents=True)
+        (board / "board.json").write_text('{"archived":false}', encoding="utf-8")
+    with closing(sqlite3.connect(home / "kanban" / "boards" / "b1" / "kanban.db")) as db, db:
+        db.execute("CREATE TABLE task_runs (id INTEGER PRIMARY KEY, profile TEXT, metadata TEXT, started_at INTEGER, ended_at INTEGER)")
+        db.execute("INSERT INTO task_runs VALUES (1,'p1','{\"worker_session_id\":\"s-shared\"}',100,110)")
+    with closing(sqlite3.connect(home / "kanban" / "boards" / "b2" / "kanban.db")) as db, db:
+        db.execute("CREATE TABLE task_runs (id INTEGER PRIMARY KEY, profile TEXT, metadata TEXT, started_at INTEGER, ended_at INTEGER)")
+        db.execute("INSERT INTO task_runs VALUES (1,'p1','{\"worker_session_id\":\"s-shared\"}',200,210)")
+    d = home / "profiles" / "p1"
+    d.mkdir(parents=True)
+    with closing(sqlite3.connect(d / "state.db")) as db, db:
+        db.executescript(
+            "CREATE TABLE sessions (id TEXT PRIMARY KEY, model TEXT, billing_provider TEXT, input_tokens INTEGER, output_tokens INTEGER, cache_read_tokens INTEGER, cache_write_tokens INTEGER, reasoning_tokens INTEGER);"
+            "CREATE TABLE session_model_usage (session_id TEXT, model TEXT, billing_provider TEXT, input_tokens INTEGER, output_tokens INTEGER, cache_read_tokens INTEGER, cache_write_tokens INTEGER, reasoning_tokens INTEGER);"
+        )
+        db.execute("INSERT INTO sessions VALUES ('s-shared','m','pr',10,5,0,0,0)")
+        db.execute("INSERT INTO session_model_usage VALUES ('s-shared','m','pr',10,5,0,0,0)")
+    return home
+
+
 def _count(db_path: Path, table: str) -> int:
     with closing(sqlite3.connect(db_path)) as db:
         return db.execute("SELECT COUNT(*) FROM " + table).fetchone()[0]
@@ -124,6 +149,40 @@ class PurgeModuleTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             purge.plan(self.home, since=200, until=100)
 
+    def test_board_scoped_purge_preserves_shared_session(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            home = _fixture_two_boards(Path(tmp))
+            result = purge.purge(home, board="b1", commit=True)
+            self.assertEqual(result["task_runs"], 1)  # only b1's run deleted
+            self.assertEqual(_count(home / "kanban" / "boards" / "b1" / "kanban.db", "task_runs"), 0)
+            self.assertEqual(_count(home / "kanban" / "boards" / "b2" / "kanban.db", "task_runs"), 1)
+            # s-shared is still referenced by b2's run, so it must survive.
+            self.assertEqual(_count(home / "profiles" / "p1" / "state.db", "sessions"), 1)
+
+    def test_board_delete_failure_preserves_its_sessions(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            home = _fixture_home(Path(tmp))
+            orig = purge._delete_in
+            calls = {"n": 0}
+
+            def flaky(db, table, column, ids):
+                if table == "task_runs":
+                    calls["n"] += 1
+                    if calls["n"] == 1:
+                        raise OSError("boom")
+                return orig(db, table, column, ids)
+
+            with mock.patch.object(purge, "_delete_in", side_effect=flaky):
+                result = purge.purge(home, commit=True)
+            self.assertEqual(len(result["errors"]), 1)
+            self.assertEqual(result["task_runs"], 0)  # actual deleted count, not estimate
+            # b1's runs survived, so none of its sessions were purged.
+            self.assertEqual(_count(home / "kanban" / "boards" / "b1" / "kanban.db", "task_runs"), 4)
+            self.assertEqual(_count(home / "profiles" / "p1" / "state.db", "sessions"), 2)
+            self.assertEqual(_count(home / "profiles" / "p2" / "state.db", "sessions"), 1)
+
 
 class CommandPurgeTests(unittest.TestCase):
     def setUp(self):
@@ -160,6 +219,25 @@ class CommandPurgeTests(unittest.TestCase):
         with mock.patch.object(commands, "hermes_home", return_value=self.home):
             reply = commands.handle_overview("--since not-a-time", summarise=lambda *a: {})
         self.assertIn("❌", reply)
+
+    def test_profile_without_purge_is_usage_error(self):
+        with mock.patch.object(commands, "hermes_home", return_value=self.home):
+            reply = commands.handle_overview("--profile p1", summarise=lambda *a: {})
+        self.assertIn("❌", reply)
+        self.assertIn("Usage:", reply)
+
+    def test_until_only_does_not_apply_watermark(self):
+        calls = []
+
+        def summarise(home, board, since, until):
+            calls.append((since, until))
+            return {"overall": {}, "boards": {}}
+
+        with mock.patch.object(commands, "hermes_home", return_value=self.home), \
+             mock.patch.object(commands, "_load_baseline", return_value=999):
+            commands.handle_overview("--until 150", summarise=summarise)
+        # Explicit upper bound only: full history capped at until, no watermark.
+        self.assertEqual(calls, [(None, 150)])
 
 
 @unittest.skipUnless(importlib.util.find_spec("fastapi"), "fastapi required")
@@ -204,6 +282,15 @@ class BackendPurgeTests(unittest.TestCase):
         self.assertIsNone(body["error"])
         self.assertEqual(body["report"]["usage_since"], 130)
         self.assertEqual(body["report"]["usage_until"], 150)
+
+    def test_purge_endpoint_rejects_bad_input_with_400(self):
+        prefix = "/api/plugins/hermes-kanban-capacity"
+        # Unparseable time bound.
+        self.assertEqual(self.client.post(prefix + "/usage/purge", json={"since": "not-a-time"}).status_code, 400)
+        # Invalid profile scope.
+        self.assertEqual(self.client.post(prefix + "/usage/purge", json={"profile": "../evil"}).status_code, 400)
+        # since > until (engine ValueError surfaced as 400, not 500).
+        self.assertEqual(self.client.post(prefix + "/usage/purge", json={"since": "200", "until": "100"}).status_code, 400)
 
 
 if __name__ == "__main__":
