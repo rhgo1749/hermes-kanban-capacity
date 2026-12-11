@@ -356,7 +356,21 @@ def handle_overview(args: str, *, summarise: Callable[..., dict[str, Any]],
             )
         except (ImportError, OSError, ValueError, RuntimeError, sqlite3.Error) as exc:
             return "❌ kanban-usage purge failed: " + str(exc)[:300]
-        return _render_purge(result)
+        # A FULL purge (empty scope) commits a "re-aggregate from now" intent, so
+        # move the watermark to now. A partial purge preserves the watermark —
+        # moving the global window would hide the surviving boards/profiles.
+        # A failed commit (errors) must NOT reset it: surviving task_runs would
+        # fall below the new lower bound and vanish from the report.
+        note = ""
+        if parsed["want_yes"] and board is None and parsed["profile"] is None \
+                and since_bound is None and until_bound is None \
+                and not result.get("errors"):
+            try:
+                _save_baseline(home, int(time.time()))
+                note = ("\n🔄 Watermark reset to now — usage re-aggregates from here")
+            except OSError:
+                note = "\n⚠️ purge committed, but the watermark reset failed"
+        return _clip(_render_purge(result) + note)
 
     # Watermark: the active home (a profile-scoped gateway keeps its own
     # watermark). Report: the shared aggregation root. An explicit --since
@@ -409,12 +423,10 @@ def _render_purge(result: dict[str, Any]) -> str:
         f"**🧹 Kanban usage purge — {verb}**",
         f"scope: {scope_text}",
         f"task runs: {result.get('task_runs', 0):,}",
-        f"sessions: {result.get('sessions', 0):,} "
-        f"(model-usage rows: {result.get('session_model_usage_rows', 0):,})",
     ]
     profiles = result.get("profiles") or []
     if profiles:
-        lines.append("profiles: " + ", ".join(_label(p) for p in profiles))
+        lines.append("profiles affected: " + ", ".join(_label(p) for p in profiles))
     errors = result.get("errors") or []
     if errors:
         lines += ["", "**⚠️ Errors:**"] + ["- " + _label(e) for e in errors]

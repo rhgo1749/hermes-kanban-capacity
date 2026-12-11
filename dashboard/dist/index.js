@@ -150,10 +150,14 @@
       usagePeriodFrom: "From",
       usagePeriodTo: "To",
       usagePeriodApply: "Apply window",
+      usageScopeBoard: "Board",
+      usageScopeProfile: "Profile",
+      usageScopeAll: "All",
       usagePurge: "Purge usage",
       usagePurgeConfirm: "Confirm purge",
-      usagePurgeWould: "Would purge {runs} runs, {sessions} sessions",
-      usagePurgeDone: "Purged {runs} runs, {sessions} sessions",
+      usagePurgeWould: "Would purge {runs} runs — profiles: {profiles}",
+      usagePurgeDone: "Purged {runs} runs — profiles: {profiles}",
+      usagePurgeNoProfiles: "none",
     },
     ko: {
       pageTitle: "Kanban Capacity",
@@ -277,10 +281,14 @@
       usagePeriodFrom: "시작",
       usagePeriodTo: "끝",
       usagePeriodApply: "기간 적용",
+      usageScopeBoard: "보드",
+      usageScopeProfile: "프로필",
+      usageScopeAll: "전체",
       usagePurge: "사용량 삭제",
       usagePurgeConfirm: "삭제 확정",
-      usagePurgeWould: "{runs}회 실행, {sessions}개 세션 삭제 예정",
-      usagePurgeDone: "{runs}회 실행, {sessions}개 세션 삭제 완료",
+      usagePurgeWould: "{runs}회 실행 삭제 예정 — 대상 프로필: {profiles}",
+      usagePurgeDone: "{runs}회 실행 삭제 완료 — 대상 프로필: {profiles}",
+      usagePurgeNoProfiles: "없음",
     },
     zh: {
       pageTitle: "Kanban Capacity",
@@ -404,10 +412,14 @@
       usagePeriodFrom: "起始",
       usagePeriodTo: "截止",
       usagePeriodApply: "应用窗口",
+      usageScopeBoard: "看板",
+      usageScopeProfile: "配置档",
+      usageScopeAll: "全部",
       usagePurge: "清除用量",
       usagePurgeConfirm: "确认清除",
-      usagePurgeWould: "将清除 {runs} 次运行、{sessions} 个会话",
-      usagePurgeDone: "已清除 {runs} 次运行、{sessions} 个会话",
+      usagePurgeWould: "将清除 {runs} 次运行 — 受影响配置档：{profiles}",
+      usagePurgeDone: "已清除 {runs} 次运行 — 受影响配置档：{profiles}",
+      usagePurgeNoProfiles: "无",
     },
     ja: {
       pageTitle: "Kanban Capacity",
@@ -531,10 +543,14 @@
       usagePeriodFrom: "開始",
       usagePeriodTo: "終了",
       usagePeriodApply: "期間を適用",
+      usageScopeBoard: "ボード",
+      usageScopeProfile: "プロファイル",
+      usageScopeAll: "すべて",
       usagePurge: "使用量を削除",
       usagePurgeConfirm: "削除を確認",
-      usagePurgeWould: "{runs} 回の実行、{sessions} 件のセッションを削除します",
-      usagePurgeDone: "{runs} 回の実行、{sessions} 件のセッションを削除しました",
+      usagePurgeWould: "{runs} 回の実行を削除します — 対象プロファイル：{profiles}",
+      usagePurgeDone: "{runs} 回の実行を削除しました — 対象プロファイル：{profiles}",
+      usagePurgeNoProfiles: "なし",
     },
   };
 
@@ -754,10 +770,12 @@
         }) : h("p", { className: "hkc-helper" }, t("usageNoBoards")))));
   }
 
-  // Issue #27: period-scoped read controls for the Usage tab. From/To accept
-  // epoch seconds or date strings (the engine's parse_since formats); Apply
-  // refetches /usage with only the non-empty bounds. The watermark window
-  // label still renders when no explicit window is applied.
+  // Issue #27: period-scoped read controls for the Usage tab. From/To are
+  // native datetime-local pickers — the engine's parse_since reads
+  // YYYY-MM-DDTHH:MM, and the browser sanitizes anything else to empty, so
+  // invalid bounds simply drop out of the query. Apply refetches /usage
+  // with only the non-empty bounds. The watermark window label still renders
+  // when no explicit window is applied.
   function UsagePeriodControls(props) {
     return h("section", { className: "hkc-card hkc-usage-period" },
       h("div", { className: "hkc-usage-period-fields" },
@@ -765,7 +783,7 @@
           h("span", null, props.t("usagePeriodFrom")),
           h("input", {
             id: "hkc-usage-from",
-            type: "text",
+            type: "datetime-local",
             value: props.from,
             "aria-label": props.t("usagePeriodFrom"),
             disabled: props.busy,
@@ -775,7 +793,7 @@
           h("span", null, props.t("usagePeriodTo")),
           h("input", {
             id: "hkc-usage-to",
-            type: "text",
+            type: "datetime-local",
             value: props.to,
             "aria-label": props.t("usagePeriodTo"),
             disabled: props.busy,
@@ -788,15 +806,41 @@
         }, props.t("usagePeriodApply"))));
   }
 
-  // Issue #27: the purge control. Dry-run first (the endpoint deletes nothing
-  // without confirm:true), then a second click commits. The counts rendered
-  // are exactly the endpoint's task_runs/sessions — never fabricated, never
-  // zero-filled; errors[] render verbatim when the endpoint returns them.
+  // Issue #27: the purge control. The board/profile dropdowns (best-effort
+  // lists from /usage/scopes; the leading "All" option leaves that dimension
+  // unscoped) and the applied period window scope the POST body. Dry-run
+  // first (the endpoint deletes nothing without confirm:true), then a second
+  // click commits. The counts rendered are exactly the endpoint's task_runs
+  // and profiles — never fabricated, never zero-filled; errors[] render
+  // verbatim when the endpoint returns them.
   function UsagePurgePanel(props) {
     const t = props.t;
     const result = props.result;
     const errors = result && Array.isArray(result.errors) ? result.errors : [];
+    const boards = Array.isArray(props.boards) ? props.boards : [];
+    const profileOptions = Array.isArray(props.profiles) ? props.profiles : [];
+    const profilesText = result && Array.isArray(result.profiles) && result.profiles.length
+      ? result.profiles.join(", ")
+      : t("usagePurgeNoProfiles");
+    const scopeField = function (id, labelKey, value, options, onChange) {
+      return h("label", { className: "hkc-usage-period-field", htmlFor: id },
+        h("span", null, t(labelKey)),
+        h("select", {
+          id: id,
+          value: value,
+          "aria-label": t(labelKey),
+          disabled: props.busy,
+          onChange: function (event) { onChange(event.target.value); },
+        },
+          h("option", { value: "" }, t("usageScopeAll")),
+          options.map(function (option) {
+            return h("option", { value: option, key: option }, option);
+          })));
+    };
     return h("section", { className: "hkc-card hkc-usage-purge" },
+      h("div", { className: "hkc-usage-period-fields" },
+        scopeField("hkc-usage-board", "usageScopeBoard", props.board, boards, props.onBoard),
+        scopeField("hkc-usage-profile", "usageScopeProfile", props.profile, profileOptions, props.onProfile)),
       h("div", { className: "hkc-editor-actions" },
         h("button", {
           type: "button",
@@ -813,8 +857,8 @@
       result
         ? h("p", { className: "hkc-helper", role: "status" },
             result.commit === true
-              ? t("usagePurgeDone", { runs: result.task_runs, sessions: result.sessions })
-              : t("usagePurgeWould", { runs: result.task_runs, sessions: result.sessions }))
+              ? t("usagePurgeDone", { runs: result.task_runs, profiles: profilesText })
+              : t("usagePurgeWould", { runs: result.task_runs, profiles: profilesText }))
         : null,
       errors.length
         ? h("div", { className: "hkc-error", role: "alert" },
@@ -1236,11 +1280,16 @@
     const [usageEnvelope, setUsageEnvelope] = hooks.useState(null);
     const [usageError, setUsageError] = hooks.useState(null);
     const [usageLoading, setUsageLoading] = hooks.useState(false);
-    // Issue #27: period-window drafts + the applied window, and the purge
-    // control's result/busy/error state.
+    // Issue #27: period-window drafts + the applied window, the purge scope
+    // dropdown selections, and the purge control's result/busy/error state.
     const [usageFrom, setUsageFrom] = hooks.useState("");
     const [usageTo, setUsageTo] = hooks.useState("");
     const [usageWindow, setUsageWindow] = hooks.useState(null);
+    const [usageBoard, setUsageBoard] = hooks.useState("");
+    const [usageProfile, setUsageProfile] = hooks.useState("");
+    // Issue #27: the scope dropdown option lists from /usage/scopes, loaded
+    // with the Usage tab (null until the first load lands).
+    const [usageScopes, setUsageScopes] = hooks.useState(null);
     const [purgeResult, setPurgeResult] = hooks.useState(null);
     const [purgeBusy, setPurgeBusy] = hooks.useState(false);
     const [purgeError, setPurgeError] = hooks.useState(null);
@@ -1282,6 +1331,24 @@
       });
     }, []);
 
+    // Issue #27: the purge scope dropdowns are best-effort lists; a failed
+    // read simply offers no options beyond "All" (the endpoint itself never
+    // errors on an unreadable board set or profiles dir).
+    const loadScopes = hooks.useCallback(function () {
+      return SDK.fetchJSON(API + "/usage/scopes").then(function (payload) {
+        setUsageScopes({
+          boards: Array.isArray(payload && payload.boards) ? payload.boards : [],
+          profiles: Array.isArray(payload && payload.profiles) ? payload.profiles : [],
+        });
+      }).catch(function () {
+        setUsageScopes({ boards: [], profiles: [] });
+      });
+    }, []);
+
+    hooks.useEffect(function () {
+      if (view === "usage" && usageScopes === null) loadScopes();
+    }, [view, usageScopes, loadScopes]);
+
     // The header refresh button follows the active tab: the Usage tab owns
     // its own report endpoint, so refreshing there must reload /usage.
     const refreshActive = hooks.useCallback(function () {
@@ -1295,10 +1362,10 @@
       if (view === "usage" && usageEnvelope === null && !usageLoading && !usageError) loadUsage(usageWindow);
     }, [view, usageEnvelope, usageLoading, usageError, loadUsage, usageWindow]);
 
-    // Issue #27 review: any period-window change invalidates a pending
-    // purge dry-run — its result (and the Confirm button) and its captured
-    // scope — so a stale scope, especially a full-history one, can never be
-    // committed by a second click.
+    // Issue #27 review: any period-window or purge-scope change invalidates
+    // a pending dry-run — its result (and the Confirm button) and its
+    // captured scope — so a stale scope, especially a full-history one, can
+    // never be committed by a second click.
     const invalidatePurge = function () {
       setPurgeResult(null);
       setPurgeError(null);
@@ -1316,8 +1383,9 @@
 
     // Issue #27: purge is a mutation — dry-run first (the endpoint deletes
     // nothing without confirm:true), then Confirm re-POSTs with confirm:true.
-    // The body scopes to the applied period window when one is set; the
-    // rendered counts are exactly what the endpoint returns.
+    // The body scopes to the board/profile dropdown selections plus the
+    // applied period window; the rendered counts are exactly what the
+    // endpoint returns (task_runs and profiles — no sessions field anymore).
     const runPurge = function (confirm) {
       setPurgeBusy(true);
       setPurgeError(null);
@@ -1325,10 +1393,14 @@
       // dry-run; a dry-run captures its scope so the second click can never
       // widen it to a window that changed in between.
       const scope = confirm && purgeScope ? purgeScope : {
+        board: usageBoard,
+        profile: usageProfile,
         since: (usageWindow && usageWindow.since) || "",
         until: (usageWindow && usageWindow.until) || "",
       };
       const body = {};
+      if (scope.board) body.board = scope.board;
+      if (scope.profile) body.profile = scope.profile;
       if (scope.since) body.since = scope.since;
       if (scope.until) body.until = scope.until;
       if (confirm) body.confirm = true;
@@ -1338,7 +1410,12 @@
         body: JSON.stringify(body),
       }).then(function (payload) {
         setPurgeResult(payload);
-        if (!confirm) setPurgeScope({ since: scope.since, until: scope.until });
+        if (!confirm) setPurgeScope({
+          board: scope.board,
+          profile: scope.profile,
+          since: scope.since,
+          until: scope.until,
+        });
         // A committed purge changed the data the report reads; refetch so the
         // tab never shows pre-purge numbers as current.
         if (confirm) loadUsage(usageWindow);
@@ -1575,6 +1652,14 @@
               result: purgeResult,
               error: purgeError,
               busy: purgeBusy,
+              boards: usageScopes ? usageScopes.boards : [],
+              profiles: usageScopes ? usageScopes.profiles : [],
+              board: usageBoard,
+              profile: usageProfile,
+              // Issue #27 review: changing either scope invalidates a pending
+              // dry-run just like a period-window edit does.
+              onBoard: function (value) { setUsageBoard(value); invalidatePurge(); },
+              onProfile: function (value) { setUsageProfile(value); invalidatePurge(); },
               onDryRun: function () { runPurge(false); },
               onConfirm: function () { runPurge(true); },
             }),

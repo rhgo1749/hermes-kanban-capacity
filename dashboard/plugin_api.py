@@ -70,6 +70,7 @@ import re
 import sqlite3
 import sys
 import time
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Mapping, Optional
 
@@ -904,6 +905,18 @@ def _watermark(home: Path) -> dict[str, Any]:
     }
 
 
+def _save_watermark(home: Path, since: int) -> None:
+    """Write the aggregation watermark (same file/path the slash command uses).
+
+    Only a FULL purge commits this — a partial purge must not move the global
+    window and hide surviving boards/profiles.
+    """
+    path = home / "plugin-data" / "kanban-usage" / "usage-baseline.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    payload = {"since": since, "set_at": datetime.now().isoformat(timespec="seconds")}
+    path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+
+
 def _bridge_providers(cfg: Mapping[str, Any]) -> list[str]:
     # The host-declared bridge-provider set the slash renderer receives via
     # ctx.get_config; the dashboard reads the same settings surface from the
@@ -983,7 +996,7 @@ def post_usage_purge(request: Request, payload: Any = Body(...)) -> dict[str, An
     since, until = bounds
     confirm = payload.get("confirm") is True
     try:
-        return _load_purge().purge(
+        result = _load_purge().purge(
             _aggregation_home(home), board, profile, since, until, commit=confirm
         )
     except ValueError as exc:
@@ -993,6 +1006,45 @@ def post_usage_purge(request: Request, payload: Any = Body(...)) -> dict[str, An
         raise HTTPException(
             status_code=500, detail=f"purge failed: {type(exc).__name__}: {exc}"[:300]
         ) from exc
+    # A FULL purge (empty scope) commits a re-aggregate-from-now intent: move the
+    # watermark. A partial purge preserves it so surviving boards stay visible.
+    # A failed commit (errors) must NOT reset it — surviving task_runs would fall
+    # below the new lower bound and vanish from the report.
+    if confirm and board is None and profile is None and since is None and until is None \
+            and not result.get("errors"):
+        try:
+            _save_watermark(home, int(time.time()))
+        except OSError:
+            pass
+    return result
+
+
+@router.get("/usage/scopes")
+def get_usage_scopes() -> dict[str, Any]:
+    """Board slugs and profile names for the Usage tab's purge scope dropdowns.
+
+    Read-only and best-effort: an unreadable board set or profiles dir yields an
+    empty list, never an error — the dropdowns simply offer no options.
+    """
+    home = _aggregation_home(_dashboard_home())
+    boards: list[str] = []
+    profiles: list[str] = []
+    try:
+        usage = _load_usage()
+        boards = [slug for slug, _path in usage.boards(home)]
+    except Exception:
+        usage = None
+    if usage is not None:
+        # Only PROFILE_RE-matching names: a hidden/odd directory must not enter
+        # the dropdown and later trigger a 400 when chosen as a purge scope.
+        try:
+            profiles_root = home / "profiles"
+            if profiles_root.is_dir():
+                profiles = sorted(p.name for p in profiles_root.iterdir()
+                                  if p.is_dir() and usage.PROFILE_RE.fullmatch(p.name))
+        except OSError:
+            profiles = []
+    return {"boards": boards, "profiles": profiles}
 
 
 # ---------------------------------------------------------------------------

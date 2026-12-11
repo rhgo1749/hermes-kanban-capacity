@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import time
 from pathlib import Path
 from typing import Any
 
@@ -38,6 +39,12 @@ def _usage() -> Any:
     from . import local_usage
 
     return local_usage
+
+
+def _purge() -> Any:
+    from . import purge
+
+    return purge
 
 
 def _overview_handler(ctx: Any):
@@ -99,6 +106,43 @@ def _usage_summary(args: dict[str, Any]) -> str:
     return json.dumps(report, ensure_ascii=False, separators=(",", ":"))
 
 
+def _purge_summary(args: dict[str, Any]) -> str:
+    """Write-path usage purge: dry-run unless ``confirm`` is true.
+
+    Deletes kanban ``task_runs`` rows for an explicit scope (board/profile/time);
+    session rows are never touched. A FULL purge (empty scope) with ``confirm``
+    also moves the aggregation watermark to now, matching the slash command.
+    Returns the purge result as JSON.
+    """
+    if not isinstance(args, dict) or set(args) - {"board", "profile", "since", "until", "confirm"}:
+        raise ValueError("unsupported purge arguments")
+    usage = _usage()
+    board = args.get("board")
+    if board is not None and (not isinstance(board, str) or not usage.BOARD_RE.fullmatch(board)):
+        raise ValueError("invalid board scope")
+    profile = args.get("profile")
+    if profile is not None and (not isinstance(profile, str) or not usage.PROFILE_RE.fullmatch(profile)):
+        raise ValueError("invalid profile scope")
+    bounds: list[int | None] = []
+    for key in ("since", "until"):
+        value = args.get(key)
+        if value is not None and not isinstance(value, str):
+            raise ValueError("time bounds must be epoch or date strings")
+        bounds.append(usage.parse_since(value) if value is not None else None)
+    since, until = bounds
+    confirm = args.get("confirm") is True
+    result = _purge().purge(
+        commands.aggregation_home(), board, profile, since, until, commit=confirm
+    )
+    if confirm and board is None and profile is None and since is None and until is None \
+            and not result.get("errors"):
+        try:
+            commands._save_baseline(commands.hermes_home(), int(time.time()))
+        except OSError:
+            pass
+    return json.dumps(result, ensure_ascii=False, separators=(",", ":"))
+
+
 def register(ctx: Any) -> None:
     """Register the zero-LLM command and the read-only usage surface."""
     ctx.register_command(
@@ -134,6 +178,36 @@ def register(ctx: Any) -> None:
             },
         },
         emoji="📊",
+    )
+
+    purge_name = "kanban_usage_purge"
+    purge_description = (
+        "Delete Kanban worker usage run history (task_runs) for an explicit scope "
+        "(board/profile/time). Dry-run by default; confirm:true commits. Session rows "
+        "are never touched. A full purge (no scope) with confirm also resets the "
+        "aggregation watermark to now."
+    )
+    ctx.register_tool(
+        name=purge_name,
+        toolset="kanban_usage",
+        handler=_purge_summary,
+        description=purge_description,
+        schema={
+            "name": purge_name,
+            "description": purge_description,
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "board": {"type": "string", "description": "Optional exact board slug."},
+                    "profile": {"type": "string", "description": "Optional exact profile name."},
+                    "since": {"type": "string", "description": "Optional inclusive lower time bound (epoch seconds, YYYY-MM-DD, or datetime-local)."},
+                    "until": {"type": "string", "description": "Optional inclusive upper time bound (epoch seconds, YYYY-MM-DD, or datetime-local)."},
+                    "confirm": {"type": "boolean", "description": "true commits the deletion; omitted or false is a dry-run that returns counts only."},
+                },
+                "additionalProperties": False,
+            },
+        },
+        emoji="🧹",
     )
     ctx.register_skill(
         "usage-report",

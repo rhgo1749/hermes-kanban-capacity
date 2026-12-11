@@ -450,8 +450,8 @@
 }
 
 /* Issue #27: the Usage tab's period window controls. The From/To fields are
-   text inputs (epoch seconds or date strings), so they need their own control
-   rule — the shared input rule above only targets type="number". */
+   native datetime-local inputs, so they need their own control rule — the
+   shared input rule above only targets type="number". */
 .hkc-usage-period-fields {
   display: flex;
   flex-wrap: wrap;
@@ -480,6 +480,14 @@
   font: inherit;
   font-size: 14px;
   line-height: 20px;
+}
+
+/* Issue #27 (third iteration): the purge scope dropdowns reuse the period
+   field layout; a select keeps its natural width beside the label instead
+   of the full-width .hkc select default. */
+.hkc .hkc-usage-period-field select {
+  width: auto;
+  min-width: 9rem;
 }
 
 .hkc-inline-message,
