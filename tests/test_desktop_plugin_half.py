@@ -255,6 +255,107 @@ def test_usage_table_stacks_on_narrow_screens():
     assert "max-[899px]:flex-col" in table_block, "usage rows stack into one column at the compact breakpoint"
 
 
+def test_language_selector_is_page_local():
+    # 언어 셀렉터(issue #32): 데스크톱 SDK에 플러그인용 로케일 세터가 없다 —
+    # ctx.i18n은 register/t/onLocaleChange/registerAppLocale뿐이고
+    # host.settings에 display.language 키가 없으며 앱 내부 세터를 쓰면 페이지가
+    # 아니라 앱 전체 언어가 바뀐다. 그래서 선택은 이 페이지 상태만 바꾸는 로컬
+    # 번역기로만 동작해야 한다(레거시 하프의 페이지 범위 미러).
+    text = _text()
+    options_block = _match_group(
+        r"const NATIVE_LANGUAGES = \[(.*?)\n\]", text, "the NATIVE_LANGUAGES array", re.S)
+    assert re.findall(r"value: '(\w+)'", options_block) == ["ko", "zh", "ja", "en"], (
+        "the selector must offer the same four choices in the legacy order"
+    )
+    select_block = _match_group(
+        r"id: 'hkc-desktop-language',(.*?)\n\s+\}\),", text, "the language <select>", re.S)
+    assert "value: locale," in select_block, (
+        "the select binds to the page-local locale state, never an app-wide one"
+    )
+    assert "chooseLocale(event.target.value)" in select_block, (
+        "picking a language goes through the page-local handler"
+    )
+    # 페이지 로컬 상태만: SDK 로케일 훅도 앱 전역 세터도 쓰지 않는다. setPageLocale는
+    # 의도적 개명이라 — setLocale과 문자열이 겹치면 '페이지 범위' 계약을 오해한다.
+    assert "usePluginI18n" not in text, (
+        "the desktop half renders through its local translator over LOCALES"
+    )
+    assert not re.search(r"\bsetLocale\s*\(", text), (
+        "an app-wide setLocale would rewrite the whole app's language — page scope only"
+    )
+    assert "setPageLocale(" in text, "the page-local setter must stay wired to chooseLocale"
+
+
+def test_locale_choice_persists_through_ctx_storage():
+    # 영속: 선택은 ctx.storage의 'locale' 키로 읽고 저장한다. 이 도어는 이미
+    # 플러그인 네임스페이스로 격리돼 있어 레거시 전역 localStorage 키처럼 접두어가
+    # 필요 없다. 저장이 던지면(프라이빗 모드 등) 이 페이지에서만 유효함을 알린다.
+    text = _text()
+    assert "const LOCALE_STORAGE_KEY = 'locale'" in text, (
+        "the persisted pick lives under one namespaced key"
+    )
+    stored_read = _match_group(
+        r"function readStoredLocale\(ctx\) \{(.*?)\n\}", text, "the readStoredLocale function", re.S)
+    assert "ctx.storage.get(LOCALE_STORAGE_KEY, null)" in stored_read, (
+        "the initial locale resolves from ctx.storage before host/browser"
+    )
+    choose = _match_group(
+        r"const chooseLocale = function \(nextLocale\) \{(.*?)\n  \}", text, "the chooseLocale handler", re.S)
+    assert "ctx.storage.set(LOCALE_STORAGE_KEY, safeLocale)" in choose, (
+        "a successful pick persists through ctx.storage"
+    )
+    assert "setLocaleFeedback('savedForNextVisit')" in choose, (
+        "a persisted pick reports that the next visit starts from it"
+    )
+    assert "setLocaleFeedback('pageOnly')" in choose, (
+        "a throwing storage door degrades to page-only instead of failing silently"
+    )
+
+
+def test_tab_row_wraps_and_keeps_the_selector_out_of_the_tablist():
+    # 탭 행 구조(리뷰): 바깥 컨테이너가 flex-wrap으로 좁은 화면에서 줄바꿈하고,
+    # 안쪽 role=tablist는 탭 버튼만 감싸며(min-w-0), 언어 셀렉터는 그 형제로
+    # 분리된다 — ARIA 시맨틱과 우측 정렬(ml-auto)을 모두 살린 채로.
+    text = _text()
+    page = _match_group(
+        r"function CapacityPage\(props\) \{(.*?)\n\}\n", text, "the CapacityPage function", re.S)
+
+    def indent_of(index: int) -> int:
+        """오프셋이 속한 라인의 선행 공백 수. 탭리스트 콜과 셀렉터 라벨 콜이 같은
+        들여쓰기 깊이면 같은 컨테이너의 형제다(셀렉터가 tablist 조상이 아님)."""
+        line_start = page.rindex("\n", 0, index) + 1
+        return index - line_start
+
+    tablist_at = page.index("role: 'tablist'")
+    # 형제 판정과 구간 검사는 둘 다 '요소 시작 콜'을 기준으로 한다 — htmlFor처럼
+    # 요소 내부 속성은 그 자기 콜보다 뒤에 나와서, 그걸 기준점으로 쓰면 라벨이
+    # 자기 앞구간으로 새어 들어온다(두 번째 시도가 이 순서를 놓쳤다).
+    tablist_open = page.rindex("jsx('div', {", 0, tablist_at)
+    label_open = page.rindex(
+        "jsxs('label', {", 0, page.index("htmlFor: 'hkc-desktop-language'"))
+    assert tablist_open < label_open, (
+        "the language selector is a sibling that follows the tablist inside the row"
+    )
+    between = page[tablist_at:label_open]
+    assert "TAB_VIEWS.map" in between, "role=tablist wraps the tab buttons themselves"
+    assert "jsx('select'" not in between and "jsxs('label'" not in between, (
+        "no select or label element joins the tablist — ARIA tabs stay exactly three"
+    )
+    assert indent_of(tablist_open) == indent_of(label_open), (
+        "the selector must sit beside the tablist at the same depth, never inside it"
+    )
+    inner_class = _match_group(
+        r"className: '(flex[^']*min-w-0[^']*)',\s*\n\s*role: 'tablist'", page, "the tablist class")
+    assert "flex-wrap" in inner_class and "min-w-0" in inner_class, (
+        "the tab group shrinks and wraps on its own instead of pushing the selector out"
+    )
+    row_region = page[:tablist_at]
+    row_class = re.findall(r"className: '(flex[^']*border-b[^']*)'", row_region)[-1]
+    assert "flex-wrap" in row_class, (
+        "the tab-row container wraps on narrow panels instead of overflowing or squashing"
+    )
+
+
 def test_only_plugin_js_ships_in_desktop_folder():
     # The loader writes .hermes-package.json / .hermes-origin.json when it
     # publishes the half; a marker shipped in the repository would claim

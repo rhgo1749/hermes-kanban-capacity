@@ -781,7 +781,7 @@ function readStoredLocale(ctx) {
  *  interpolator FUNCTIONS taking positional args (legacy used {placeholder}
  *  strings + a values object), so a function template is called with (...args)
  *  and a plain string passes through; en is the fallback, then the raw key —
- *  same resolution order as usePluginI18n. */
+ *  same resolution order as the SDK's own plugin locale hook. */
 function bundleText(locale, key, args) {
   const bundle = LOCALES[locale] || LOCALES.en
   let value = bundle[key]
@@ -1445,11 +1445,15 @@ function CapacityPage(props) {
   const hostI18n = useI18n()
   const hostLocale = hostI18n && typeof hostI18n.locale === 'string' ? hostI18n.locale : null
   const browserLocale = typeof navigator !== 'undefined' ? navigator.language : null
-  const [locale, setLocale] = useState(function () {
+  // setter 이름: setPageLocale — 앱 전역 세터(useI18n().setLocale)와 문자열이
+  // 겹치면 '페이지 로컬 상태만 바꾼다'는 계약(정적 테스트가 단정)을 읽는 사람이
+  // 오해한다. 개명은 동작 변화가 없는 순수 리네임이다.
+  const [locale, setPageLocale] = useState(function () {
     return resolveInitialLocale(readStoredLocale(ctx), hostLocale, browserLocale)
   })
   const [localeFeedback, setLocaleFeedback] = useState('')
-  // 로컬 번역기 — 자식은 t를 prop으로 받으므로 usePluginI18n(ID)와 호출부가 같다.
+  // 로컬 번역기 — 자식은 t를 prop으로 받으므로 SDK 로케일 훅과 동일한 호출부
+  // (위치 인수)를 유지한다.
   const t = function (key, ...args) { return bundleText(locale, key, args) }
   const [view, setView] = useState('capacity')
   const [drafts, setDrafts] = useState({})
@@ -1632,7 +1636,7 @@ function CapacityPage(props) {
   const chooseLocale = function (nextLocale) {
     const safeLocale = normalizeLocale(nextLocale)
     if (!safeLocale) return
-    setLocale(safeLocale)
+    setPageLocale(safeLocale)
     try {
       ctx.storage.set(LOCALE_STORAGE_KEY, safeLocale)
       setLocaleFeedback('savedForNextVisit')
@@ -1823,10 +1827,14 @@ function CapacityPage(props) {
     // 배치). 바깥 컨테이너가 경계선을 그리고 안쪽 div만 role=tablist(탭 버튼들)로
     // 유지해 ARIA 시맨틱을 살린다. ml-auto가 언어 그룹을 행의 오른쪽 끝으로 민다.
     jsxs('div', {
-      className: 'flex items-center gap-2 border-b border-(--ui-border)',
+      // flex-wrap: 모바일/좁은 사이드 패널에서 탭 3개와 우측 언어 셀렉터가
+      // 가로로 넘치거나 찌그러지지 않게 줄바꿈한다. 한 줄 배치(넓은 폭)는 그대로.
+      className: 'flex flex-wrap items-center gap-2 border-b border-(--ui-border)',
       children: [
+        // 안쪽도 min-w-0 + flex-wrap — 좁은 폭에서 탭 버튼 그룹이 우측 셀렉터를
+        // 밀어내지 않고 스스로 줄바꿈된다. 이 div가 탭 버튼만 감싼다(ARIA 유지).
         jsx('div', {
-          className: 'flex items-center gap-1',
+          className: 'flex min-w-0 flex-wrap items-center gap-1',
           role: 'tablist',
           'aria-label': t('pageTitle'),
           children: TAB_VIEWS.map(function (tab) {
