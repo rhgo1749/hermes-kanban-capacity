@@ -966,9 +966,17 @@ function CapacityView(props) {
 
 function UsageTable(props) {
   const { rows, columns } = props
+  // 좁은 화면(≤899px) 스택: 헤드 행을 숨기고 각 셀을 라벨 좌측/값 우측의
+  // 한 줄로 세운다 — 레거시 하프(.hkc-usage-head/.hkc-usage-cell-label +
+  // 899px 미디어 블록)와 동일한 패턴. 데스크톱에서는 헤드가 라벨 역할을
+  // 하고 셀 안 라벨은 은닉된다. 라벨은 헤드 행과 같은 로컬라이즈된
+  // column.label을 재사용한다(새 로케일 키 불필요).
   return jsxs('div', { className: 'flex flex-col text-[0.8125rem]', role: 'table', children: [
     jsx('div', {
-      className: 'flex gap-2 border-b border-(--ui-border) pb-1 text-[0.6875rem] text-(--ui-text-quaternary)',
+      className: cn(
+        'flex gap-2 border-b border-(--ui-border) pb-1 text-[0.6875rem] text-(--ui-text-quaternary)',
+        'max-[899px]:hidden',
+      ),
       role: 'row',
       children: columns.map(function (column) {
         return jsx('span', {
@@ -982,12 +990,28 @@ function UsageTable(props) {
       return jsx('div', {
         role: 'row',
         key: String(row.key === undefined ? index : row.key),
-        className: 'flex gap-2 border-b border-(--ui-border) py-1 last:border-b-0',
+        className: cn(
+          'flex gap-2 border-b border-(--ui-border) py-1 last:border-b-0',
+          'max-[899px]:flex-col max-[899px]:gap-1',
+        ),
         children: columns.map(function (column) {
           return jsx('span', {
             role: 'cell',
-            className: cn('min-w-0 flex-1 truncate', column.numeric && 'text-right'),
-            children: column.cell(row),
+            className: cn(
+              'min-w-0 flex-1 truncate',
+              column.numeric && 'text-right',
+              'max-[899px]:flex max-[899px]:items-baseline max-[899px]:justify-between max-[899px]:gap-2',
+            ),
+            children: [
+              jsx('span', {
+                className: cn(
+                  'hkc-usage-cell-label hidden max-[899px]:inline',
+                  'text-left font-semibold text-(--ui-text-tertiary)',
+                ),
+                children: column.label,
+              }),
+              column.cell(row),
+            ],
           })
         }),
       })
@@ -1378,15 +1402,20 @@ function CapacityPage(props) {
   })
   // Issue #27: an applied period window bounds the read via ?since/&until
   // (only non-empty bounds are sent). The window rides in the query key so a
-  // re-apply refetches; the watermark is never moved by a read.
+  // re-apply refetches; the watermark is never moved by a read. 보드/프로필
+  // 선택도 조회 조건이다 — 키에 싣면 변경 시 react-query가 자동으로 재조회하고,
+  // queryFn은 비어있지 않을 때만 board/profile 파라미터를 싣는다.
   const usageQuery = useQuery({
     queryKey: USAGE_QUERY_KEY.concat(
-      usageWindow ? [usageWindow.since || '', usageWindow.until || ''] : []
+      usageWindow ? [usageWindow.since || '', usageWindow.until || ''] : [],
+      [usageBoard || '', usageProfile || ''],
     ),
     queryFn: function () {
       const params = []
       if (usageWindow && usageWindow.since) params.push('since=' + encodeURIComponent(usageWindow.since))
       if (usageWindow && usageWindow.until) params.push('until=' + encodeURIComponent(usageWindow.until))
+      if (usageBoard) params.push('board=' + encodeURIComponent(usageBoard))
+      if (usageProfile) params.push('profile=' + encodeURIComponent(usageProfile))
       return ctx.rest('/usage' + (params.length ? '?' + params.join('&') : ''))
     },
     enabled: view === 'usage',

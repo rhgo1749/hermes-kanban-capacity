@@ -652,7 +652,11 @@
               role: "cell",
               key: column.id,
               className: "hkc-usage-cell" + (column.numeric ? " hkc-usage-numeric" : ""),
-            }, column.cell(row));
+            },
+              // 좁은 화면 스택용 컬럼 라벨(기본 은닉, 899px 이하에서 인라인
+              // 표시) — 헤드 행의 로컬라이즈된 라벨을 그대로 재사용한다.
+              h("span", { className: "hkc-usage-cell-label" }, column.label),
+              column.cell(row));
           }));
       }));
   }
@@ -1315,12 +1319,15 @@
 
     // Issue #27: an applied period window bounds the read via ?since/&until
     // (only non-empty bounds are sent); the watermark is never moved by a
-    // read, so the same window can be re-applied on refresh.
-    const loadUsage = hooks.useCallback(function (window) {
+    // read, so the same window can be re-applied on refresh. 보드/프로필
+    // 선택도 조회 조건이다 — 빈 문자열(All)이면 파라미터를 싣지 않는다.
+    const loadUsage = hooks.useCallback(function (window, board, profile) {
       setUsageLoading(true);
       const params = [];
       if (window && window.since) params.push("since=" + encodeURIComponent(window.since));
       if (window && window.until) params.push("until=" + encodeURIComponent(window.until));
+      if (board) params.push("board=" + encodeURIComponent(board));
+      if (profile) params.push("profile=" + encodeURIComponent(profile));
       return SDK.fetchJSON(API + "/usage" + (params.length ? "?" + params.join("&") : "")).then(function (payload) {
         setUsageEnvelope(payload);
         setUsageError(null);
@@ -1350,17 +1357,18 @@
     }, [view, usageScopes, loadScopes]);
 
     // The header refresh button follows the active tab: the Usage tab owns
-    // its own report endpoint, so refreshing there must reload /usage.
+    // its own report endpoint, so refreshing there must reload /usage with
+    // the current window plus board/profile query scope.
     const refreshActive = hooks.useCallback(function () {
-      if (view === "usage") return loadUsage(usageWindow);
+      if (view === "usage") return loadUsage(usageWindow, usageBoard, usageProfile);
       return load();
-    }, [view, load, loadUsage, usageWindow]);
+    }, [view, load, loadUsage, usageWindow, usageBoard, usageProfile]);
 
     // The usage engine scans every board DB and profile state DB; it loads
     // on first use of the tab, never alongside the capacity view.
     hooks.useEffect(function () {
-      if (view === "usage" && usageEnvelope === null && !usageLoading && !usageError) loadUsage(usageWindow);
-    }, [view, usageEnvelope, usageLoading, usageError, loadUsage, usageWindow]);
+      if (view === "usage" && usageEnvelope === null && !usageLoading && !usageError) loadUsage(usageWindow, usageBoard, usageProfile);
+    }, [view, usageEnvelope, usageLoading, usageError, loadUsage, usageWindow, usageBoard, usageProfile]);
 
     // Issue #27 review: any period-window or purge-scope change invalidates
     // a pending dry-run — its result (and the Confirm button) and its
@@ -1372,13 +1380,13 @@
       setPurgeScope(null);
     };
     // Apply refetches with the bounded window; empty bounds clear it back to
-    // the watermark window.
+    // the watermark window. 보드/프로필 선택은 유지된 조회 조건이다.
     const applyUsageWindow = function () {
       const next = { since: usageFrom.trim(), until: usageTo.trim() };
       const bounded = next.since || next.until ? next : null;
       setUsageWindow(bounded);
       invalidatePurge();
-      return loadUsage(bounded);
+      return loadUsage(bounded, usageBoard, usageProfile);
     };
 
     // Issue #27: purge is a mutation — dry-run first (the endpoint deletes
@@ -1417,8 +1425,8 @@
           until: scope.until,
         });
         // A committed purge changed the data the report reads; refetch so the
-        // tab never shows pre-purge numbers as current.
-        if (confirm) loadUsage(usageWindow);
+        // tab never shows pre-purge numbers as current (현재 조회 조건 유지).
+        if (confirm) loadUsage(usageWindow, usageBoard, usageProfile);
       }).catch(function (error) {
         setPurgeError(describeError(error, "save"));
       }).finally(function () {
@@ -1657,9 +1665,10 @@
               board: usageBoard,
               profile: usageProfile,
               // Issue #27 review: changing either scope invalidates a pending
-              // dry-run just like a period-window edit does.
-              onBoard: function (value) { setUsageBoard(value); invalidatePurge(); },
-              onProfile: function (value) { setUsageProfile(value); invalidatePurge(); },
+              // dry-run just like a period-window edit does. 보드/프로필은
+              // 삭제 스코프 역할과 함께 리포트 조회 조건에도 즉시 반영한다.
+              onBoard: function (value) { setUsageBoard(value); invalidatePurge(); loadUsage(usageWindow, value, usageProfile); },
+              onProfile: function (value) { setUsageProfile(value); invalidatePurge(); loadUsage(usageWindow, usageBoard, value); },
               onDryRun: function () { runPurge(false); },
               onConfirm: function () { runPurge(true); },
             }),
@@ -1667,7 +1676,7 @@
               t: t,
               envelope: usageEnvelope,
               loading: usageLoading,
-              onRetry: function () { loadUsage(usageWindow); },
+              onRetry: function () { loadUsage(usageWindow, usageBoard, usageProfile); },
               window: usageWindow,
             }))
         : h(React.Fragment, null,
