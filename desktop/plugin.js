@@ -37,8 +37,8 @@ import {
   SIDEBAR_NAV_AREA,
   StatusDot,
   cn,
+  useI18n,
   useMutation,
-  usePluginI18n,
   useQuery,
   useQueryClient,
 } from '@hermes/plugin-sdk'
@@ -73,6 +73,22 @@ const TAB_VIEWS = [
   { id: 'usage', labelKey: 'usageTab' },
   { id: 'settings', labelKey: 'settingsTab' },
 ]
+
+// Issue #27: 언어 셀렉터 옵션 — 레거시 하프(dashboard/dist/index.js)의
+// NATIVE_LANGUAGES와 값·순서 1:1. 두 서피스가 같은 선택지를 말하게 하는 것이
+// 목적이며, endonym(한국어/中文/日本語/English)은 로케일 번들 키가 아니라 고정
+// 라벨이라 키 패리티 테스트(t() 리터럴 검사)에 걸리지 않는다.
+const NATIVE_LANGUAGES = [
+  { value: 'ko', label: '한국어' },
+  { value: 'zh', label: '中文' },
+  { value: 'ja', label: '日本語' },
+  { value: 'en', label: 'English' },
+]
+
+// 페이지 로컬 언어 선택의 영속 키. ctx.storage는 이미 플러그인 네임스페이스로
+// 격리되므로 레거시 전역 localStorage 키('hermes-kanban-capacity.locale')처럼
+// 접두어가 필요 없다 — 저장 가능 여부는 chooseLocale이 try/catch로 판정한다.
+const LOCALE_STORAGE_KEY = 'locale'
 
 // Mirror of the plugin API's KEY_MINIMUMS: the stale timeout's 0 is a real
 // value ("disable stale detection"); every other key floors at 1.
@@ -726,6 +742,56 @@ function isNumeric(value) {
 }
 
 // ---------------------------------------------------------------------------
+// Page-local language override (mirrors the legacy LimitsPage contract)
+// ---------------------------------------------------------------------------
+// The desktop SDK gives a plugin no way to OWN the locale: ctx.i18n exposes
+// only register/t/onLocaleChange/registerAppLocale, host.settings has no
+// display.language key, and useI18n().setLocale would rewrite the WHOLE app's
+// language — broader than this dashboard's page-scoped choice that the legacy
+// half already ships (savedForNextVisit/pageOnly keys exist for exactly that).
+// So the desktop half mirrors the legacy pattern instead: resolve an initial
+// locale from storage → host → browser, render through a local translator over
+// LOCALES, and persist the user's pick with ctx.storage.
+
+/** Bundle key lookup: 'ko-KR'/'zh_Hant' → 'ko'/'zh', else null when the app
+ *  has no bundle for it (mirrors the legacy normalizeLocale). */
+function normalizeLocale(value) {
+  if (typeof value !== 'string') return null
+  const language = value.trim().split(/[-_]/)[0].toLowerCase()
+  return Object.prototype.hasOwnProperty.call(LOCALES, language) ? language : null
+}
+
+/** stored → host(app display.language) → browser → 'en'; first bundle match
+ *  wins (mirrors the legacy resolveLocale). */
+function resolveInitialLocale(stored, host, browser) {
+  return normalizeLocale(stored) || normalizeLocale(host) || normalizeLocale(browser) || 'en'
+}
+
+/** Read the persisted pick; a storage door that throws simply yields no saved
+ *  choice (the page still resolves from host/browser). */
+function readStoredLocale(ctx) {
+  try {
+    return ctx.storage.get(LOCALE_STORAGE_KEY, null)
+  } catch (_error) {
+    return null
+  }
+}
+
+/** Local translator over LOCALES for the chosen locale. Desktop bundles are
+ *  interpolator FUNCTIONS taking positional args (legacy used {placeholder}
+ *  strings + a values object), so a function template is called with (...args)
+ *  and a plain string passes through; en is the fallback, then the raw key —
+ *  same resolution order as usePluginI18n. */
+function bundleText(locale, key, args) {
+  const bundle = LOCALES[locale] || LOCALES.en
+  let value = bundle[key]
+  if (value === undefined) value = LOCALES.en[key]
+  if (typeof value === 'function') return value(...args)
+  if (typeof value === 'string') return value
+  return key
+}
+
+// ---------------------------------------------------------------------------
 // Shared primitives
 // ---------------------------------------------------------------------------
 
@@ -1373,7 +1439,18 @@ function SettingsView(props) {
 
 function CapacityPage(props) {
   const ctx = props.ctx
-  const t = usePluginI18n(ID)
+  // 페이지 로컬 언어 오버라이드 (헬퍼 블록 주석 참조): 저장된 선택 → 호스트 앱
+  // 로케일(useI18n().locale, 읽기 전용 초기값 소스) → 브라우저 → 'en'. 셀렉터
+  // 변경은 이 페이지 상태만 바꾼다 — 앱 전체 display.language는 건드리지 않는다.
+  const hostI18n = useI18n()
+  const hostLocale = hostI18n && typeof hostI18n.locale === 'string' ? hostI18n.locale : null
+  const browserLocale = typeof navigator !== 'undefined' ? navigator.language : null
+  const [locale, setLocale] = useState(function () {
+    return resolveInitialLocale(readStoredLocale(ctx), hostLocale, browserLocale)
+  })
+  const [localeFeedback, setLocaleFeedback] = useState('')
+  // 로컬 번역기 — 자식은 t를 prop으로 받으므로 usePluginI18n(ID)와 호출부가 같다.
+  const t = function (key, ...args) { return bundleText(locale, key, args) }
   const [view, setView] = useState('capacity')
   const [drafts, setDrafts] = useState({})
   const [busyKeys, setBusyKeys] = useState({})
@@ -1548,6 +1625,20 @@ function CapacityPage(props) {
         },
       },
     )
+  }
+
+  // 언어 선택 → 상태 갱신 후 ctx.storage에 영속. 저장이 막히면(프라이빗 모드 등)
+  // 이 페이지에서만 유효함을 피드백으로 알린다 — 레거시 chooseLocale 미러.
+  const chooseLocale = function (nextLocale) {
+    const safeLocale = normalizeLocale(nextLocale)
+    if (!safeLocale) return
+    setLocale(safeLocale)
+    try {
+      ctx.storage.set(LOCALE_STORAGE_KEY, safeLocale)
+      setLocaleFeedback('savedForNextVisit')
+    } catch (_error) {
+      setLocaleFeedback('pageOnly')
+    }
   }
 
   const refresh = function () {
@@ -1728,30 +1819,68 @@ function CapacityPage(props) {
       ] }),
       jsx(ActionButton, { onClick: refresh, disabled: refreshing, children: refreshing ? t('refreshing') : t('refresh') }),
     ] }),
-    jsx('div', {
-      className: 'flex items-center gap-1 border-b border-(--ui-border)',
-      role: 'tablist',
-      'aria-label': t('pageTitle'),
-      children: TAB_VIEWS.map(function (tab) {
-        const active = view === tab.id
-        return jsx('button', {
-          type: 'button',
-          role: 'tab',
-          key: tab.id,
-          'aria-selected': active,
-          className: cn(
-            'cursor-pointer border-b-2 px-2.5 py-1 text-[0.8125rem] transition-colors',
-            active
-              ? 'border-(--ui-accent) font-medium text-foreground'
-              : 'border-transparent text-(--ui-text-tertiary) hover:bg-(--chrome-action-hover)',
-          ),
-          onClick: function () {
-            setView(tab.id)
-          },
-          children: t(tab.labelKey),
-        })
-      }),
+    // 탭 행 — 새로고침 아래, 설정 탭 오른쪽 구석에 언어 셀렉터를 둔다(사용자 지정
+    // 배치). 바깥 컨테이너가 경계선을 그리고 안쪽 div만 role=tablist(탭 버튼들)로
+    // 유지해 ARIA 시맨틱을 살린다. ml-auto가 언어 그룹을 행의 오른쪽 끝으로 민다.
+    jsxs('div', {
+      className: 'flex items-center gap-2 border-b border-(--ui-border)',
+      children: [
+        jsx('div', {
+          className: 'flex items-center gap-1',
+          role: 'tablist',
+          'aria-label': t('pageTitle'),
+          children: TAB_VIEWS.map(function (tab) {
+            const active = view === tab.id
+            return jsx('button', {
+              type: 'button',
+              role: 'tab',
+              key: tab.id,
+              'aria-selected': active,
+              className: cn(
+                'cursor-pointer border-b-2 px-2.5 py-1 text-[0.8125rem] transition-colors',
+                active
+                  ? 'border-(--ui-accent) font-medium text-foreground'
+                  : 'border-transparent text-(--ui-text-tertiary) hover:bg-(--chrome-action-hover)',
+              ),
+              onClick: function () {
+                setView(tab.id)
+              },
+              children: t(tab.labelKey),
+            })
+          }),
+        }),
+        // 언어 셀렉터 — 페이지 로컬 오버라이드(위 헬퍼/핸들러 주석). className은
+        // UsagePurgePanel의 selectClass와 동일 문자열(모듈 상수로 올리지 않고
+        // 인라인 — 무관 함수를 건드리지 않는 최소 변경). 옵션 라벨은 endonym이라
+        // 로케일 번들과 무관하게 항상 네 개가 보인다.
+        jsxs('label', {
+          className: 'ml-auto flex items-center gap-1.5 text-[0.8125rem] font-medium',
+          htmlFor: 'hkc-desktop-language',
+          children: [
+            jsx('span', { className: 'text-(--ui-text-tertiary)', children: t('language') }),
+            jsx('select', {
+              id: 'hkc-desktop-language',
+              value: locale,
+              'aria-label': t('language'),
+              className: 'min-w-0 rounded-[2.5px] border border-(--ui-border) bg-transparent px-2 py-1 text-[0.8125rem] outline-hidden focus-visible:border-ring',
+              onChange: function (event) { chooseLocale(event.target.value) },
+              children: NATIVE_LANGUAGES.map(function (option) {
+                return jsx('option', { value: option.value, key: option.value, children: option.label })
+              }),
+            }),
+          ],
+        }),
+      ],
     }),
+    // 저장/페이지-전용 피드백 — 레거시 hkc-locale-feedback 미러(탭 행 바로 아래).
+    localeFeedback
+      ? jsx('p', {
+          className: 'text-[0.75rem] text-(--ui-text-tertiary)',
+          role: 'status',
+          'aria-live': 'polite',
+          children: t(localeFeedback),
+        })
+      : null,
     jsx('div', { className: 'flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto', children: body }),
   ] })
 }
