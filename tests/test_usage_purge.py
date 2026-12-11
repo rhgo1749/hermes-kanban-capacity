@@ -314,6 +314,60 @@ class ToolPurgeTests(unittest.TestCase):
             self.plugin._purge_summary({"read_only": True})
 
 
+class UsageReadScopeTests(unittest.TestCase):
+    """리포트 조회 스코프(board/profile) 회귀 — 읽기 전용 필터 동작.
+
+    픽스처 보드 b1의 런: 1(p1,s-shared) 2(p1,s-only) 3(p2,s-other) 4(p1,s-shared 중복).
+    선택 프로필과 원시 프로필 값이 다른 런은 세션 조회/중복 제거보다 먼저
+    제외되므로 어느 집계에도 들어가지 않는다.
+    """
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.home = _fixture_home(Path(self._tmp.name))
+        self.usage = _load("capacity_local_usage_read_scope_test", "local_usage.py")
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def test_profile_filter_counts_only_that_profile_runs(self):
+        report = self.usage.summarise(self.home, None, None, None, profile="p2")
+        self.assertEqual(report["overall"]["runs"], 1)
+        self.assertEqual(sorted(report["overall"]["by_profile"]), ["p2"])
+        # p2의 유일한 런(s-other)은 측정된 세션이다 — 읽기 토큰 10.
+        self.assertEqual(report["overall"]["known_runs"], 1)
+        self.assertEqual(report["overall"]["known_only_read_tokens"], 10)
+
+    def test_unscoped_read_counts_every_run(self):
+        report = self.usage.summarise(self.home, None, None, None)
+        self.assertEqual(report["overall"]["runs"], 4)
+        self.assertEqual(sorted(report["overall"]["by_profile"]), ["p1", "p2"])
+
+    def test_blank_profile_run_excluded_only_when_scoped(self):
+        db = self.home / "kanban" / "boards" / "b1" / "kanban.db"
+        with closing(sqlite3.connect(db)) as conn, conn:
+            conn.execute(
+                "INSERT INTO task_runs VALUES (5, NULL, '{\"worker_session_id\":\"s-shared\"}', 180, 190)")
+        unscoped = self.usage.summarise(self.home, None, None, None)
+        self.assertEqual(unscoped["overall"]["runs"], 5)
+        scoped = self.usage.summarise(self.home, None, None, None, profile="p1")
+        # 빈/NULL 프로필 런은 선택 시 제외된다(원시 값이 "" 이므로).
+        self.assertEqual(scoped["overall"]["runs"], 3)
+        self.assertEqual(sorted(scoped["overall"]["by_profile"]), ["p1"])
+
+    def test_board_and_profile_combine(self):
+        report = self.usage.summarise(self.home, "b1", None, None, profile="p1")
+        self.assertEqual(report["board_filter"], "b1")
+        self.assertEqual(report["overall"]["runs"], 3)
+        # 런 1과 4는 같은 세션(s-shared) — 중복 제거 후 known_runs는 2.
+        self.assertEqual(report["overall"]["known_runs"], 2)
+
+    def test_invalid_profile_name_rejected(self):
+        with self.assertRaises(ValueError) as ctx:
+            self.usage.summarise(self.home, None, None, None, profile="../evil")
+        self.assertEqual(str(ctx.exception), "invalid profile name")
+
+
 @unittest.skipUnless(importlib.util.find_spec("fastapi"), "fastapi required")
 class BackendPurgeTests(unittest.TestCase):
     def setUp(self):
@@ -386,6 +440,21 @@ class BackendPurgeTests(unittest.TestCase):
         self.assertIsNone(body["error"])
         self.assertEqual(body["report"]["usage_since"], 130)
         self.assertEqual(body["report"]["usage_until"], 150)
+
+    def test_usage_endpoint_honors_board_and_profile_scope(self):
+        prefix = "/api/plugins/hermes-kanban-capacity"
+        body = self.client.get(prefix + "/usage?board=b1&profile=p2").json()
+        self.assertIsNone(body["error"])
+        report = body["report"]
+        self.assertEqual(report["board_filter"], "b1")
+        self.assertEqual(report["overall"]["runs"], 1)
+        self.assertEqual(sorted(report["overall"]["by_profile"]), ["p2"])
+
+    def test_usage_endpoint_rejects_bad_scope_with_400(self):
+        # 스코프 검증 실패는 읽기 실패(fail-open 에너벨롭)가 아니라 클라이언트 오류.
+        prefix = "/api/plugins/hermes-kanban-capacity"
+        self.assertEqual(self.client.get(prefix + "/usage?board=../evil").status_code, 400)
+        self.assertEqual(self.client.get(prefix + "/usage?profile=../evil").status_code, 400)
 
     def test_purge_endpoint_rejects_bad_input_with_400(self):
         prefix = "/api/plugins/hermes-kanban-capacity"

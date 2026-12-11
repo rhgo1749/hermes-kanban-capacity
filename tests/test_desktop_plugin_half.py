@@ -223,6 +223,38 @@ def test_interpolator_parameter_order_is_locale_invariant():
             )
 
 
+def test_usage_query_carries_board_and_profile_scope():
+    # 조회 조건 배선(보드/프로필): 리포트 쿼리는 기간뿐 아니라 선택 스코프도
+    # 싣는다 — 키에 싣면 react-query가 변경 시 자동 재조회하고, queryFn은
+    # 비어있지 않을 때만 board/profile 파라미터를 보낸다. 레거시 하프의
+    # 동일 동작은 jsdom 스위트(URL 단정)가 검증한다.
+    text = _text()
+    usage_block = _match_group(
+        r"const usageQuery = useQuery\(\{(.*?)\n  \}\)", text, "the usageQuery block", re.S)
+    assert "[usageBoard || '', usageProfile || '']" in usage_block, (
+        "the usage query key must carry the board/profile selection so a scope change refetches"
+    )
+    assert "if (usageBoard) params.push('board=' + encodeURIComponent(usageBoard))" in usage_block, (
+        "the usage queryFn sends the board scope only when one is selected"
+    )
+    assert "if (usageProfile) params.push('profile=' + encodeURIComponent(usageProfile))" in usage_block, (
+        "the usage queryFn sends the profile scope only when one is selected"
+    )
+
+
+def test_usage_table_stacks_on_narrow_screens():
+    # 모바일 스택: 사용 테이블도 프로필 행과 같은 패턴 — 899px 이하에서 헤드
+    # 행을 숨기고 셀 라벨(hkc-usage-cell-label)을 인라인 표시한다. 라벨은
+    # 새 로케일 키 없이 기존 로컬라이즈된 column.label을 재사용한다.
+    text = _text()
+    table_block = _match_group(r"function UsageTable\(props\) \{(.*?)\n\}", text, "the UsageTable function", re.S)
+    assert "'max-[899px]:hidden'" in table_block, "the usage head hides at the compact breakpoint"
+    assert "hkc-usage-cell-label hidden max-[899px]:inline" in table_block, (
+        "cell labels stay hidden on desktop and show inline when rows stack"
+    )
+    assert "max-[899px]:flex-col" in table_block, "usage rows stack into one column at the compact breakpoint"
+
+
 def test_only_plugin_js_ships_in_desktop_folder():
     # The loader writes .hermes-package.json / .hermes-origin.json when it
     # publishes the half; a marker shipped in the repository would claim

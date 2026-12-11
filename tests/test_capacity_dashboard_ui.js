@@ -801,6 +801,19 @@ async function runTests() {
     assert(!cssCode.includes('opacity: 0.65'), 'Disabled controls retain inherited text contrast');
     assert(cssCode.includes('.hkc-chip-value {') && cssCode.includes('font-size: 16px;\n  line-height: 24px;\n  font-weight: 600;'));
     assert(!/#(?:[0-9a-f]{3,8})\b/i.test(cssCode), 'Styles inherit host colors without hard-coded palette colors');
+    // Usage 테이블 스택(모바일): 프로필 행과 동일한 패턴 — 899px 이하에서
+    // 헤드가 숨고 행은 단일 컬럼으로 서브그리드를 오버라이드하며 셀 라벨이
+    // 인라인 표시된다. 데스크톱(기본 규칙)에서는 라벨이 은닉된다.
+    assert(/\.hkc \.hkc-usage-table\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)/.test(compactLayoutQuery[1]),
+      'the usage table collapses to one column at the compact breakpoint');
+    assert(/\.hkc \.hkc-usage-row\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)/.test(compactLayoutQuery[1]),
+      'usage rows override their subgrid tracks to a single column when stacked');
+    assert(/\.hkc \.hkc-usage-head\s*\{\s*display:\s*none;\s*\}/.test(compactLayoutQuery[1]),
+      'the usage head hides when rows stack');
+    assert(/\.hkc \.hkc-usage-row > span > \.hkc-usage-cell-label\s*\{[^}]*display:\s*inline/.test(compactLayoutQuery[1]),
+      'usage cell labels show inline when rows stack');
+    assert(/\.hkc \.hkc-usage-cell-label\s*\{\s*display:\s*none;\s*\}/.test(cssCode),
+      'usage cell labels stay hidden on desktop (the head row is the label there)');
     // Issue #25: the open option list is UA-painted; inherited host text on the
     // UA canvas collapsed contrast. The list must stay on the system-color pair.
     assert(/\.hkc select option\s*\{[^}]*color:\s*CanvasText;[^}]*background-color:\s*Canvas;/.test(cssCode),
@@ -1031,15 +1044,23 @@ async function runTests() {
       'Apply sends both datetime-local bounds: ' + bounded);
     assert(document.body.textContent.includes('since 2026-11-28T09:00'),
       'explicit window label replaces the watermark label');
-    // Scope the purge to one board and profile, then dry-run.
+    // Scope the purge to one board and profile, then dry-run. The dropdowns
+    // double as report query scope: each change refetches /usage carrying the
+    // selected board/profile (empty means All — the parameter is omitted).
     await act(async () => {
       boardSelect.value = 'other-board';
       boardSelect.dispatchEvent(new window.Event('change', { bubbles: true }));
     });
+    const scopedBoardUrl = usageUrls[usageUrls.length - 1];
+    assert(scopedBoardUrl.indexOf('board=other-board') >= 0 && scopedBoardUrl.indexOf('profile=') < 0,
+      'changing the board dropdown refetches /usage with only the board scope: ' + scopedBoardUrl);
     await act(async () => {
       profileSelect.value = 'tester-2';
       profileSelect.dispatchEvent(new window.Event('change', { bubbles: true }));
     });
+    const scopedBothUrl = usageUrls[usageUrls.length - 1];
+    assert(scopedBothUrl.indexOf('board=other-board') >= 0 && scopedBothUrl.indexOf('profile=tester-2') >= 0,
+      'changing the profile dropdown keeps the board scope and adds the profile: ' + scopedBothUrl);
     await act(async () => buttonByText('Purge usage').dispatchEvent(new window.MouseEvent('click', { bubbles: true })));
     const purgeStatus = document.querySelector('.hkc-usage-purge [role="status"]');
     assert(purgeStatus && purgeStatus.textContent.includes('Would purge 3 runs')
@@ -1370,6 +1391,28 @@ async function runTests() {
     const usageRowEl = document.querySelector('.hkc-usage-row');
     assert(usageRowEl && !(usageRowEl.getAttribute('style') || '').includes('--hkc-usage-tracks'),
       'rows carry no inline track style — they subgrid the table tracks');
+    // 스택용 셀 라벨 단정: 각 사용 테이블의 데이터 셀은 값 앞에 헤드 행의
+    // 로컬라이즈된 라벨과 동일 텍스트의 .hkc-usage-cell-label 스팬을 담는다
+    // (새 로케일 키 없이 재사용 — 4개 언어 패리티가 자동으로 유지된다).
+    const usageTables = [...document.querySelectorAll('.hkc-usage-table')];
+    assert(usageTables.length > 0, 'usage tables render');
+    for (const table of usageTables) {
+      const headCells = [...table.querySelectorAll('.hkc-usage-head [role="columnheader"]')];
+      assert(headCells.length > 0, 'each usage table keeps its desktop head row');
+      const dataRows = [...table.querySelectorAll('.hkc-usage-row:not(.hkc-usage-head)')];
+      assert(dataRows.length > 0, 'each usage table renders data rows');
+      for (const row of dataRows) {
+        const cells = [...row.children];
+        assert.strictEqual(cells.length, headCells.length, 'every usage data row carries one cell per column');
+        cells.forEach((cell, index) => {
+          const label = cell.firstElementChild;
+          assert(label && label.classList.contains('hkc-usage-cell-label'),
+            'each usage cell leads with its stacked-mode column label span');
+          assert.strictEqual(label.textContent, headCells[index].textContent,
+            'the stacked label reuses the localized head label verbatim — no new locale keys');
+        });
+      }
+    }
     await unmount(alignedMounted.root);
     console.log('Usage-table ruling and subgrid column alignment passed.');
   }

@@ -617,6 +617,45 @@
   .hkc-setting-card {
     grid-template-columns: minmax(0, 1fr);
   }
+
+  /* Usage 테이블 스택(모바일): 프로필 행과 동일한 패턴 — 헤드 행을 숨기고
+     각 셀을 라벨 좌측/값 우측의 한 줄로 세운다. 사용 테이블 기본 규칙은
+     이 블록 뒤에 오므로 선택자에 .hkc를 붙여 우선순위를 확보한다
+     (서브그리드 트랙 → 단일 컬럼 오버라이드, 열 구분선 제거). */
+  .hkc .hkc-usage-table {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .hkc .hkc-usage-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .hkc .hkc-usage-head {
+    display: none;
+  }
+
+  .hkc .hkc-usage-row > span {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 8px;
+  }
+
+  .hkc .hkc-usage-row > span + span {
+    border-left: 0;
+    padding-left: 0;
+  }
+
+  /* 셀 라벨 인라인 표시 — 파일 말미의 display:none 기본 규칙(특정성 2)보다
+     높은 선택자(3)라서 블록 순서와 상관없이 이긴다. 스타일은 프로필 셀
+     라벨(.hkc-cell-label)과 동일한 위계(12px/600)를 미러링한다. */
+  .hkc .hkc-usage-row > span > .hkc-usage-cell-label {
+    display: inline;
+    text-align: left;
+    font-size: 12px;
+    line-height: 16px;
+    font-weight: 600;
+  }
 }
 
 @media (max-width: 479px) {
@@ -755,6 +794,13 @@
   text-transform: uppercase;
   letter-spacing: 0.04em;
   opacity: 0.75;
+}
+
+/* Usage 셀 안 컬럼 라벨: 데스크톱에서는 헤드 행이 라벨 역할을 하므로
+   은닉한다 — 899px 이하 스택에서만 표시된다(상단 미디어 블록의
+   .hkc-usage-row > span > .hkc-usage-cell-label 규칙 참조). */
+.hkc .hkc-usage-cell-label {
+  display: none;
 }
 
 .hkc-usage-numeric {

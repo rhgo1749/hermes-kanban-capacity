@@ -213,6 +213,7 @@ def summarise(
     selected_board: str | None = None,
     since: int | None = None,
     until: int | None = None,
+    profile: str | None = None,
 ) -> dict[str, Any]:
     for name, value in (("since", since), ("until", until)):
         if value is not None and (type(value) is not int or value < 0):
@@ -227,13 +228,25 @@ def summarise(
         inventory = [item for item in inventory if item[0] == selected_board]
         if not inventory:
             raise ValueError("board not found")
+    # 프로필 스코프는 보드 검증과 같은 스타일로 입력을 거부한다(읽기 전용 필터).
+    if profile is not None and not PROFILE_RE.fullmatch(profile):
+        raise ValueError("invalid profile name")
     overall = bucket()
     by_board = {}
     counted_sessions: set[tuple[str, str]] = set()
+    # 선택 스코프는 별도 이름으로 보관한다 — 아래 루어가 표시용 로컬
+    # `profile`을 런마다 재바인딩하기 때문에, 필터 비교가 그 재바인딩에
+    # 오염되지 않게 해야 한다(미선택 시 첫 런 이후 필터가 켜지는 버그 방지).
+    selected_profile = profile
     for slug, path in inventory:
         board = bucket()
         for run in read_runs(path, since, until):
             raw_profile = str(run.get("profile") or "")
+            # 저장된 원시 프로필 값과 선택 스코프를 동등 비교한다 — 세션 조회/중복
+            # 제거 작업보다 먼저 걸러내므로 제외된 런은 어떤 집계에도 들어가지
+            # 않는다. 빈/NULL 프로필 런은 선택 시 제외된다(원시 값이 "" 이므로).
+            if selected_profile is not None and raw_profile != selected_profile:
+                continue
             profile = raw_profile if PROFILE_RE.fullmatch(raw_profile) else "unknown"
             session, models = None, []
             try:

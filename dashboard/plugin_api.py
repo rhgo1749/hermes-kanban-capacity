@@ -937,12 +937,24 @@ def _bridge_providers(cfg: Mapping[str, Any]) -> list[str]:
 
 
 @router.get("/usage")
-def get_usage(since: Optional[str] = None, until: Optional[str] = None) -> dict[str, Any]:
+def get_usage(
+    since: Optional[str] = None,
+    until: Optional[str] = None,
+    board: Optional[str] = None,
+    profile: Optional[str] = None,
+) -> dict[str, Any]:
     home = _dashboard_home()
     watermark = _watermark(home)
     bridge = _bridge_providers(_runtime_config())
     try:
         usage = _load_usage()
+        # 스코프 검증 실패는 읽기 실패(fail-open 에너벨롭)가 아니라 클라이언트
+        # 오류다 — post_usage_purge와 같은 스타일로 400을 던지고 아래 except가
+        # 삼키지 못하게 HTTPException을 먼저 다시 올린다.
+        if board is not None and (not isinstance(board, str) or not usage.BOARD_RE.fullmatch(board)):
+            raise HTTPException(status_code=400, detail="invalid board scope")
+        if profile is not None and (not isinstance(profile, str) or not usage.PROFILE_RE.fullmatch(profile)):
+            raise HTTPException(status_code=400, detail="invalid profile scope")
         # An explicit ?since/?until overrides the watermark window for a bounded
         # read; the watermark itself is never moved by a read. An explicit upper
         # bound with no lower bound reads full history capped at ``until`` — the
@@ -954,7 +966,9 @@ def get_usage(since: Optional[str] = None, until: Optional[str] = None) -> dict[
             lower = None
         else:
             lower = watermark["since"]
-        report = usage.summarise(_aggregation_home(home), None, lower, upper)
+        report = usage.summarise(_aggregation_home(home), board, lower, upper, profile)
+    except HTTPException:
+        raise
     except Exception as exc:  # read fail-open: a report is never fabricated or zeroed
         return {
             "watermark": watermark,
