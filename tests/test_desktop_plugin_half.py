@@ -312,47 +312,58 @@ def test_locale_choice_persists_through_ctx_storage():
     )
 
 
-def test_tab_row_wraps_and_keeps_the_selector_out_of_the_tablist():
-    # 탭 행 구조(리뷰): 바깥 컨테이너가 flex-wrap으로 좁은 화면에서 줄바꿈하고,
-    # 안쪽 role=tablist는 탭 버튼만 감싸며(min-w-0), 언어 셀렉터는 그 형제로
-    # 분리된다 — ARIA 시맨틱과 우측 정렬(ml-auto)을 모두 살린 채로.
+def test_language_selector_sits_in_the_header_away_from_the_tab_row():
+    # 배치(리뷰 2차): 언어 셀렉터는 상단 헤더 우측 툴바에서 새로고침 버튼(ActionButton)
+    # 왼쪽에 나란히 놓이고, 탭 행은 role=tablist 자체가 탭 3개만 담는 단일 행이다. 헤더와
+    # 툴바 모두 좁은 폭에서 줄바꿈하고(items-center) 셀렉터/버튼이 한 줄로 정렬된다.
     text = _text()
     page = _match_group(
         r"function CapacityPage\(props\) \{(.*?)\n\}\n", text, "the CapacityPage function", re.S)
 
-    def indent_of(index: int) -> int:
-        """오프셋이 속한 라인의 선행 공백 수. 탭리스트 콜과 셀렉터 라벨 콜이 같은
-        들여쓰기 깊이면 같은 컨테이너의 형제다(셀렉터가 tablist 조상이 아님)."""
-        line_start = page.rindex("\n", 0, index) + 1
-        return index - line_start
-
-    tablist_at = page.index("role: 'tablist'")
-    # 형제 판정과 구간 검사는 둘 다 '요소 시작 콜'을 기준으로 한다 — htmlFor처럼
-    # 요소 내부 속성은 그 자기 콜보다 뒤에 나와서, 그걸 기준점으로 쓰면 라벨이
-    # 자기 앞구간으로 새어 들어온다(두 번째 시도가 이 순서를 놓쳤다).
-    tablist_open = page.rindex("jsx('div', {", 0, tablist_at)
+    # 시퀀스 계약: 헤더 시작 → 라벨 콜 → 셀렉터 id → 새로고침 버튼. 요소 내부 속성
+    # (htmlFor 등)을 기준점으로 쓰면 자기 콜보다 뒤에 나오므로 판정이 새어 나간다 —
+    # 항상 '요소 시작 콜'로 잡는다.
+    header_at = page.index("jsxs('header', {")
     label_open = page.rindex(
         "jsxs('label', {", 0, page.index("htmlFor: 'hkc-desktop-language'"))
-    assert tablist_open < label_open, (
-        "the language selector is a sibling that follows the tablist inside the row"
+    select_at = page.index("id: 'hkc-desktop-language'", label_open)
+    refresh_at = page.index("ActionButton, { onClick: refresh", select_at)
+
+    assert header_at < label_open < select_at < refresh_at, (
+        "the selector lives in the header toolbar, immediately left of Refresh"
     )
-    between = page[tablist_at:label_open]
-    assert "TAB_VIEWS.map" in between, "role=tablist wraps the tab buttons themselves"
-    assert "jsx('select'" not in between and "jsxs('label'" not in between, (
-        "no select or label element joins the tablist — ARIA tabs stay exactly three"
+
+    # 헤더와 툴바가 좁은 폭에서 겹치지 않게 나눈다 — 제목/부제가 내려와도 정렬 유지.
+    header_class = _match_group(
+        r"jsxs\('header', \{ className: '([^']*)'", page, "the header class")
+    assert "flex-wrap" in header_class and "items-center" in header_class, (
+        "the header wraps on narrow panels instead of letting the title collide with the toolbar"
     )
-    assert indent_of(tablist_open) == indent_of(label_open), (
-        "the selector must sit beside the tablist at the same depth, never inside it"
+    toolbar_open = page.rindex("jsxs('div', {", 0, label_open)
+    toolbar_class = _match_group(
+        r"className: '([^']*)'", page[toolbar_open:], "the header toolbar class")
+    assert "flex-wrap" in toolbar_class and "items-center" in toolbar_class, (
+        "the selector/refresh toolbar wraps and keeps both controls vertically centred"
     )
-    inner_class = _match_group(
-        r"className: '(flex[^']*min-w-0[^']*)',\s*\n\s*role: 'tablist'", page, "the tablist class")
-    assert "flex-wrap" in inner_class and "min-w-0" in inner_class, (
-        "the tab group shrinks and wraps on its own instead of pushing the selector out"
+
+    # 탭 행은 단일 요소가 곧 role=tablist다 — 셀렉터를 헤더로 옮긴 뒤 이중 구조는 불필요.
+    row_at = page.index("border-b border-(--ui-border)")
+    body_at = page.index("flex min-h-0 flex-1 flex-col", row_at)
+    row_region = page[row_at:body_at]
+    assert "role: 'tablist'" in row_region and "TAB_VIEWS.map" in row_region, (
+        "the tab row is itself the role=tablist element wrapping exactly the three tabs"
     )
-    row_region = page[:tablist_at]
-    row_class = re.findall(r"className: '(flex[^']*border-b[^']*)'", row_region)[-1]
-    assert "flex-wrap" in row_class, (
-        "the tab-row container wraps on narrow panels instead of overflowing or squashing"
+    assert "jsx('select'" not in row_region and "jsxs('label'" not in row_region, (
+        "no select or label joins the tab row — it holds only the three tab buttons"
+    )
+
+    # 수직 정렬 근거: ActionButton이 py-1 + leading-4 라인박스를 쓰므로 셀렉터도 같은
+    # 값이어야 툴바에서 높이·정렬이 어긋나지 않는다(크로스액시스 중앙 정렬만으로는
+    # 텍스트 베이스라인 차이를 못 메운다).
+    select_class = _match_group(
+        r"id: 'hkc-desktop-language',.*?className: '([^']*)'", page, "the selector class", re.S)
+    assert "py-1" in select_class and "leading-4" in select_class, (
+        "the selector matches the refresh button's py-1 + leading line box so both controls align"
     )
 
 

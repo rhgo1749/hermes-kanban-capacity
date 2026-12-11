@@ -1816,53 +1816,22 @@ function CapacityPage(props) {
   }
 
   return jsxs('div', { className: 'flex h-full flex-col gap-3 p-4 text-sm', children: [
+    // 헤더 — 좌측 제목/부제, 우측 툴바(언어 셀렉터 → 새로고침). 헤더의 flex-wrap이
+    // 좁은 폭에서 제목과 툴바가 겹치지 않게 나눈다(사용자 지정 배치).
     jsxs('header', { className: 'flex flex-wrap items-center gap-2', children: [
       jsxs('div', { className: 'min-w-0 flex-1', children: [
         jsx('h1', { className: 'text-[1rem] font-medium', children: t('pageTitle') }),
         jsx('p', { className: 'text-[0.75rem] text-(--ui-text-tertiary)', children: t('subtitle') }),
       ] }),
-      jsx(ActionButton, { onClick: refresh, disabled: refreshing, children: refreshing ? t('refreshing') : t('refresh') }),
-    ] }),
-    // 탭 행 — 새로고침 아래, 설정 탭 오른쪽 구석에 언어 셀렉터를 둔다(사용자 지정
-    // 배치). 바깥 컨테이너가 경계선을 그리고 안쪽 div만 role=tablist(탭 버튼들)로
-    // 유지해 ARIA 시맨틱을 살린다. ml-auto가 언어 그룹을 행의 오른쪽 끝으로 민다.
-    jsxs('div', {
-      // flex-wrap: 모바일/좁은 사이드 패널에서 탭 3개와 우측 언어 셀렉터가
-      // 가로로 넘치거나 찌그러지지 않게 줄바꿈한다. 한 줄 배치(넓은 폭)는 그대로.
-      className: 'flex flex-wrap items-center gap-2 border-b border-(--ui-border)',
-      children: [
-        // 안쪽도 min-w-0 + flex-wrap — 좁은 폭에서 탭 버튼 그룹이 우측 셀렉터를
-        // 밀어내지 않고 스스로 줄바꿈된다. 이 div가 탭 버튼만 감싼다(ARIA 유지).
-        jsx('div', {
-          className: 'flex min-w-0 flex-wrap items-center gap-1',
-          role: 'tablist',
-          'aria-label': t('pageTitle'),
-          children: TAB_VIEWS.map(function (tab) {
-            const active = view === tab.id
-            return jsx('button', {
-              type: 'button',
-              role: 'tab',
-              key: tab.id,
-              'aria-selected': active,
-              className: cn(
-                'cursor-pointer border-b-2 px-2.5 py-1 text-[0.8125rem] transition-colors',
-                active
-                  ? 'border-(--ui-accent) font-medium text-foreground'
-                  : 'border-transparent text-(--ui-text-tertiary) hover:bg-(--chrome-action-hover)',
-              ),
-              onClick: function () {
-                setView(tab.id)
-              },
-              children: t(tab.labelKey),
-            })
-          }),
-        }),
-        // 언어 셀렉터 — 페이지 로컬 오버라이드(위 헬퍼/핸들러 주석). className은
-        // UsagePurgePanel의 selectClass와 동일 문자열(모듈 상수로 올리지 않고
-        // 인라인 — 무관 함수를 건드리지 않는 최소 변경). 옵션 라벨은 endonym이라
+      // 우측 툴바 — 셀렉터가 새로고침 버튼 왼쪽에 나란히 놓인다. 헤더와 같은 관례를
+      // 따라서(flex-wrap items-center gap-2) 좁은 폭에서 아래로 내려와도 정렬이 유지된다.
+      jsxs('div', { className: 'flex flex-wrap items-center gap-2', children: [
+        // 언어 셀렉터 — 페이지 로컬 오버라이드(위 헬퍼/핸들러 주석 참조). 라벨 클래스는
+        // UsagePurgePanel의 scopeField와 동일 문자열이고, select는 ActionButton과 같은
+        // 라인박스(py-1 + leading-4)라 수직 정렬이 어긋나지 않는다. 옵션 라벨은 endonym이라
         // 로케일 번들과 무관하게 항상 네 개가 보인다.
         jsxs('label', {
-          className: 'ml-auto flex items-center gap-1.5 text-[0.8125rem] font-medium',
+          className: 'flex items-center gap-1.5 text-[0.8125rem] font-medium',
           htmlFor: 'hkc-desktop-language',
           children: [
             jsx('span', { className: 'text-(--ui-text-tertiary)', children: t('language') }),
@@ -1870,7 +1839,7 @@ function CapacityPage(props) {
               id: 'hkc-desktop-language',
               value: locale,
               'aria-label': t('language'),
-              className: 'min-w-0 rounded-[2.5px] border border-(--ui-border) bg-transparent px-2 py-1 text-[0.8125rem] outline-hidden focus-visible:border-ring',
+              className: 'min-w-0 rounded-[2.5px] border border-(--ui-border) bg-transparent px-2 py-1 text-[0.8125rem] leading-4 outline-hidden focus-visible:border-ring',
               onChange: function (event) { chooseLocale(event.target.value) },
               children: NATIVE_LANGUAGES.map(function (option) {
                 return jsx('option', { value: option.value, key: option.value, children: option.label })
@@ -1878,9 +1847,10 @@ function CapacityPage(props) {
             }),
           ],
         }),
-      ],
-    }),
-    // 저장/페이지-전용 피드백 — 레거시 hkc-locale-feedback 미러(탭 행 바로 아래).
+        jsx(ActionButton, { onClick: refresh, disabled: refreshing, children: refreshing ? t('refreshing') : t('refresh') }),
+      ] }),
+    ] }),
+    // 저장/페이지-전용 피드백 — 레거시 hkc-locale-feedback 미러(헤더 툴바의 셀렉터 바로 아래).
     localeFeedback
       ? jsx('p', {
           className: 'text-[0.75rem] text-(--ui-text-tertiary)',
@@ -1889,6 +1859,33 @@ function CapacityPage(props) {
           children: t(localeFeedback),
         })
       : null,
+    // 탭 행 — 언어 셀렉터를 헤더 툴바로 옮긴 뒤 복원: 이 한 줄이 곧 role=tablist로 탭 3개만
+    // 담는 단일 행이다(바깥 컨테이너 + 안쪽 div 이중 구조는 셀렉터가 여기 있을 때만 필요했다).
+    // 경계선과 좁은 폭 줄바꿈을 행이 직접 갖는다.
+    jsx('div', {
+      className: 'flex flex-wrap items-center gap-1 border-b border-(--ui-border)',
+      role: 'tablist',
+      'aria-label': t('pageTitle'),
+      children: TAB_VIEWS.map(function (tab) {
+        const active = view === tab.id
+        return jsx('button', {
+          type: 'button',
+          role: 'tab',
+          key: tab.id,
+          'aria-selected': active,
+          className: cn(
+            'cursor-pointer border-b-2 px-2.5 py-1 text-[0.8125rem] transition-colors',
+            active
+              ? 'border-(--ui-accent) font-medium text-foreground'
+              : 'border-transparent text-(--ui-text-tertiary) hover:bg-(--chrome-action-hover)',
+          ),
+          onClick: function () {
+            setView(tab.id)
+          },
+          children: t(tab.labelKey),
+        })
+      }),
+    }),
     jsx('div', { className: 'flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto', children: body }),
   ] })
 }
