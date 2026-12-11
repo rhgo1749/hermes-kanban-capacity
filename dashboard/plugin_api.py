@@ -941,7 +941,11 @@ def get_usage(
     since: Optional[str] = None,
     until: Optional[str] = None,
     board: Optional[str] = None,
-    profile: Optional[str] = None,
+    # 프로필 스코프 필터는 usage_profile로 받는다 — 게이트웨이가 ?profile=를
+    # 플러그인 요청의 프로필 스코프 선택기로 쓰기 때문에(보조 프로필 고르면 그
+    # 스코프로 hijack돼 user 플러그인이 PLG-3상 거부됨 → 404 "Plugin not found"),
+    # 리포트 조회의 프로필 인수는 예약어 profile을 피해 별도 키로 받는다.
+    usage_profile: Optional[str] = None,
 ) -> dict[str, Any]:
     home = _dashboard_home()
     watermark = _watermark(home)
@@ -953,7 +957,7 @@ def get_usage(
         # 삼키지 못하게 HTTPException을 먼저 다시 올린다.
         if board is not None and (not isinstance(board, str) or not usage.BOARD_RE.fullmatch(board)):
             raise HTTPException(status_code=400, detail="invalid board scope")
-        if profile is not None and (not isinstance(profile, str) or not usage.PROFILE_RE.fullmatch(profile)):
+        if usage_profile is not None and (not isinstance(usage_profile, str) or not usage.PROFILE_RE.fullmatch(usage_profile)):
             raise HTTPException(status_code=400, detail="invalid profile scope")
         # An explicit ?since/?until overrides the watermark window for a bounded
         # read; the watermark itself is never moved by a read. An explicit upper
@@ -966,7 +970,7 @@ def get_usage(
             lower = None
         else:
             lower = watermark["since"]
-        report = usage.summarise(_aggregation_home(home), board, lower, upper, profile)
+        report = usage.summarise(_aggregation_home(home), board, lower, upper, usage_profile)
     except HTTPException:
         raise
     except Exception as exc:  # read fail-open: a report is never fabricated or zeroed

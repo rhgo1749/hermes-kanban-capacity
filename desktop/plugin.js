@@ -1415,7 +1415,9 @@ function CapacityPage(props) {
       if (usageWindow && usageWindow.since) params.push('since=' + encodeURIComponent(usageWindow.since))
       if (usageWindow && usageWindow.until) params.push('until=' + encodeURIComponent(usageWindow.until))
       if (usageBoard) params.push('board=' + encodeURIComponent(usageBoard))
-      if (usageProfile) params.push('profile=' + encodeURIComponent(usageProfile))
+      // 프로필 와이어 키는 usage_profile — 게이트웨이 ?profile= 스코프 선택자와 충돌
+      // 회피(보드와 달리). 보조 프로필 hijack → 404 방지. 레거시 하프·백엔드 동일 계약.
+      if (usageProfile) params.push('usage_profile=' + encodeURIComponent(usageProfile))
       return ctx.rest('/usage' + (params.length ? '?' + params.join('&') : ''))
     },
     enabled: view === 'usage',

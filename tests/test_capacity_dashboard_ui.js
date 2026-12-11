@@ -1052,14 +1052,14 @@ async function runTests() {
       boardSelect.dispatchEvent(new window.Event('change', { bubbles: true }));
     });
     const scopedBoardUrl = usageUrls[usageUrls.length - 1];
-    assert(scopedBoardUrl.indexOf('board=other-board') >= 0 && scopedBoardUrl.indexOf('profile=') < 0,
+    assert(scopedBoardUrl.indexOf('board=other-board') >= 0 && scopedBoardUrl.indexOf('usage_profile=') < 0,
       'changing the board dropdown refetches /usage with only the board scope: ' + scopedBoardUrl);
     await act(async () => {
       profileSelect.value = 'tester-2';
       profileSelect.dispatchEvent(new window.Event('change', { bubbles: true }));
     });
     const scopedBothUrl = usageUrls[usageUrls.length - 1];
-    assert(scopedBothUrl.indexOf('board=other-board') >= 0 && scopedBothUrl.indexOf('profile=tester-2') >= 0,
+    assert(scopedBothUrl.indexOf('board=other-board') >= 0 && scopedBothUrl.indexOf('usage_profile=tester-2') >= 0,
       'changing the profile dropdown keeps the board scope and adds the profile: ' + scopedBothUrl);
     await act(async () => buttonByText('Purge usage').dispatchEvent(new window.MouseEvent('click', { bubbles: true })));
     const purgeStatus = document.querySelector('.hkc-usage-purge [role="status"]');

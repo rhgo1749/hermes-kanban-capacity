@@ -443,7 +443,7 @@ class BackendPurgeTests(unittest.TestCase):
 
     def test_usage_endpoint_honors_board_and_profile_scope(self):
         prefix = "/api/plugins/hermes-kanban-capacity"
-        body = self.client.get(prefix + "/usage?board=b1&profile=p2").json()
+        body = self.client.get(prefix + "/usage?board=b1&usage_profile=p2").json()
         self.assertIsNone(body["error"])
         report = body["report"]
         self.assertEqual(report["board_filter"], "b1")
@@ -454,7 +454,7 @@ class BackendPurgeTests(unittest.TestCase):
         # 스코프 검증 실패는 읽기 실패(fail-open 에너벨롭)가 아니라 클라이언트 오류.
         prefix = "/api/plugins/hermes-kanban-capacity"
         self.assertEqual(self.client.get(prefix + "/usage?board=../evil").status_code, 400)
-        self.assertEqual(self.client.get(prefix + "/usage?profile=../evil").status_code, 400)
+        self.assertEqual(self.client.get(prefix + "/usage?usage_profile=../evil").status_code, 400)
 
     def test_purge_endpoint_rejects_bad_input_with_400(self):
         prefix = "/api/plugins/hermes-kanban-capacity"
