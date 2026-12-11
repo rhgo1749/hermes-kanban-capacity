@@ -255,6 +255,118 @@ def test_usage_table_stacks_on_narrow_screens():
     assert "max-[899px]:flex-col" in table_block, "usage rows stack into one column at the compact breakpoint"
 
 
+def test_language_selector_is_page_local():
+    # 언어 셀렉터(issue #32): 데스크톱 SDK에 플러그인용 로케일 세터가 없다 —
+    # ctx.i18n은 register/t/onLocaleChange/registerAppLocale뿐이고
+    # host.settings에 display.language 키가 없으며 앱 내부 세터를 쓰면 페이지가
+    # 아니라 앱 전체 언어가 바뀐다. 그래서 선택은 이 페이지 상태만 바꾸는 로컬
+    # 번역기로만 동작해야 한다(레거시 하프의 페이지 범위 미러).
+    text = _text()
+    options_block = _match_group(
+        r"const NATIVE_LANGUAGES = \[(.*?)\n\]", text, "the NATIVE_LANGUAGES array", re.S)
+    assert re.findall(r"value: '(\w+)'", options_block) == ["ko", "zh", "ja", "en"], (
+        "the selector must offer the same four choices in the legacy order"
+    )
+    select_block = _match_group(
+        r"id: 'hkc-desktop-language',(.*?)\n\s+\}\),", text, "the language <select>", re.S)
+    assert "value: locale," in select_block, (
+        "the select binds to the page-local locale state, never an app-wide one"
+    )
+    assert "chooseLocale(event.target.value)" in select_block, (
+        "picking a language goes through the page-local handler"
+    )
+    # 페이지 로컬 상태만: SDK 로케일 훅도 앱 전역 세터도 쓰지 않는다. setPageLocale는
+    # 의도적 개명이라 — setLocale과 문자열이 겹치면 '페이지 범위' 계약을 오해한다.
+    assert "usePluginI18n" not in text, (
+        "the desktop half renders through its local translator over LOCALES"
+    )
+    assert not re.search(r"\bsetLocale\s*\(", text), (
+        "an app-wide setLocale would rewrite the whole app's language — page scope only"
+    )
+    assert "setPageLocale(" in text, "the page-local setter must stay wired to chooseLocale"
+
+
+def test_locale_choice_persists_through_ctx_storage():
+    # 영속: 선택은 ctx.storage의 'locale' 키로 읽고 저장한다. 이 도어는 이미
+    # 플러그인 네임스페이스로 격리돼 있어 레거시 전역 localStorage 키처럼 접두어가
+    # 필요 없다. 저장이 던지면(프라이빗 모드 등) 이 페이지에서만 유효함을 알린다.
+    text = _text()
+    assert "const LOCALE_STORAGE_KEY = 'locale'" in text, (
+        "the persisted pick lives under one namespaced key"
+    )
+    stored_read = _match_group(
+        r"function readStoredLocale\(ctx\) \{(.*?)\n\}", text, "the readStoredLocale function", re.S)
+    assert "ctx.storage.get(LOCALE_STORAGE_KEY, null)" in stored_read, (
+        "the initial locale resolves from ctx.storage before host/browser"
+    )
+    choose = _match_group(
+        r"const chooseLocale = function \(nextLocale\) \{(.*?)\n  \}", text, "the chooseLocale handler", re.S)
+    assert "ctx.storage.set(LOCALE_STORAGE_KEY, safeLocale)" in choose, (
+        "a successful pick persists through ctx.storage"
+    )
+    assert "setLocaleFeedback('savedForNextVisit')" in choose, (
+        "a persisted pick reports that the next visit starts from it"
+    )
+    assert "setLocaleFeedback('pageOnly')" in choose, (
+        "a throwing storage door degrades to page-only instead of failing silently"
+    )
+
+
+def test_language_selector_sits_in_the_header_away_from_the_tab_row():
+    # 배치(리뷰 2차): 언어 셀렉터는 상단 헤더 우측 툴바에서 새로고침 버튼(ActionButton)
+    # 왼쪽에 나란히 놓이고, 탭 행은 role=tablist 자체가 탭 3개만 담는 단일 행이다. 헤더와
+    # 툴바 모두 좁은 폭에서 줄바꿈하고(items-center) 셀렉터/버튼이 한 줄로 정렬된다.
+    text = _text()
+    page = _match_group(
+        r"function CapacityPage\(props\) \{(.*?)\n\}\n", text, "the CapacityPage function", re.S)
+
+    # 시퀀스 계약: 헤더 시작 → 라벨 콜 → 셀렉터 id → 새로고침 버튼. 요소 내부 속성
+    # (htmlFor 등)을 기준점으로 쓰면 자기 콜보다 뒤에 나오므로 판정이 새어 나간다 —
+    # 항상 '요소 시작 콜'로 잡는다.
+    header_at = page.index("jsxs('header', {")
+    label_open = page.rindex(
+        "jsxs('label', {", 0, page.index("htmlFor: 'hkc-desktop-language'"))
+    select_at = page.index("id: 'hkc-desktop-language'", label_open)
+    refresh_at = page.index("ActionButton, { onClick: refresh", select_at)
+
+    assert header_at < label_open < select_at < refresh_at, (
+        "the selector lives in the header toolbar, immediately left of Refresh"
+    )
+
+    # 헤더와 툴바가 좁은 폭에서 겹치지 않게 나눈다 — 제목/부제가 내려와도 정렬 유지.
+    header_class = _match_group(
+        r"jsxs\('header', \{ className: '([^']*)'", page, "the header class")
+    assert "flex-wrap" in header_class and "items-center" in header_class, (
+        "the header wraps on narrow panels instead of letting the title collide with the toolbar"
+    )
+    toolbar_open = page.rindex("jsxs('div', {", 0, label_open)
+    toolbar_class = _match_group(
+        r"className: '([^']*)'", page[toolbar_open:], "the header toolbar class")
+    assert "flex-wrap" in toolbar_class and "items-center" in toolbar_class, (
+        "the selector/refresh toolbar wraps and keeps both controls vertically centred"
+    )
+
+    # 탭 행은 단일 요소가 곧 role=tablist다 — 셀렉터를 헤더로 옮긴 뒤 이중 구조는 불필요.
+    row_at = page.index("border-b border-(--ui-border)")
+    body_at = page.index("flex min-h-0 flex-1 flex-col", row_at)
+    row_region = page[row_at:body_at]
+    assert "role: 'tablist'" in row_region and "TAB_VIEWS.map" in row_region, (
+        "the tab row is itself the role=tablist element wrapping exactly the three tabs"
+    )
+    assert "jsx('select'" not in row_region and "jsxs('label'" not in row_region, (
+        "no select or label joins the tab row — it holds only the three tab buttons"
+    )
+
+    # 수직 정렬 근거: ActionButton이 py-1 + leading-4 라인박스를 쓰므로 셀렉터도 같은
+    # 값이어야 툴바에서 높이·정렬이 어긋나지 않는다(크로스액시스 중앙 정렬만으로는
+    # 텍스트 베이스라인 차이를 못 메운다).
+    select_class = _match_group(
+        r"id: 'hkc-desktop-language',.*?className: '([^']*)'", page, "the selector class", re.S)
+    assert "py-1" in select_class and "leading-4" in select_class, (
+        "the selector matches the refresh button's py-1 + leading line box so both controls align"
+    )
+
+
 def test_only_plugin_js_ships_in_desktop_folder():
     # The loader writes .hermes-package.json / .hermes-origin.json when it
     # publishes the half; a marker shipped in the repository would claim
