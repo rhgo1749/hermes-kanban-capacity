@@ -162,33 +162,13 @@ def _parse_args(tokens: list[str]) -> dict[str, Any]:
     return out
 
 
-def _baseline_file(home: Path) -> Path:
-    # Historical storage key: named after the retired `kanban-usage` plugin
-    # ID before the 2026-11-29 single-plugin merge. Existing watermarks live
-    # here; the literal is load-bearing data identity, not a stale name.
-    return home / "plugin-data" / "kanban-usage" / "usage-baseline.json"
+def _watermark():
+    """집계 워터마크의 단일 소유자 — 읽기/저장/리셋 판정의 유일한 표면.
 
-
-def _load_baseline(home: Path) -> int | None:
-    """Read the watermark. A corrupt or missing file yields None (a
-    full-history read), never a silent partial guess."""
-    return _read_baseline_since(_baseline_file(home))
-
-
-def _read_baseline_since(path: Path) -> int | None:
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-        since = data.get("since")
-        return since if isinstance(since, int) and since > 0 else None
-    except (OSError, ValueError, AttributeError):
-        return None
-
-
-def _save_baseline(home: Path, since: int) -> None:
-    path = _baseline_file(home)
-    payload = {"since": since, "set_at": datetime.now().isoformat(timespec="seconds")}
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    경로 리터럴·검증 규율·전체 퍼지 리셋 규칙이 전부 watermark.py 한 곳에 있다.
+    이 파일은 그 표면을 통과만 한다(이전엔 같은 파일을 두 읽기가 서로 다른 규율로
+    해석했고 — 부울을 isinstance가 통과시켜 에폭 1로 삼켰다)."""
+    return _load_sibling("watermark", "watermark.py")
 
 
 def _exact_tokens(value) -> str:
@@ -356,17 +336,16 @@ def handle_overview(args: str, *, summarise: Callable[..., dict[str, Any]],
             )
         except (ImportError, OSError, ValueError, RuntimeError, sqlite3.Error) as exc:
             return "❌ kanban-usage purge failed: " + str(exc)[:300]
-        # A FULL purge (empty scope) commits a "re-aggregate from now" intent, so
-        # move the watermark to now. A partial purge preserves the watermark —
-        # moving the global window would hide the surviving boards/profiles.
-        # A failed commit (errors) must NOT reset it: surviving task_runs would
-        # fall below the new lower bound and vanish from the report.
+        # 전체 퍼지 리셋 규칙(스코프가 비고 커밋에 errors가 없을 때만)의 판정은
+        # watermark.should_reset이 소유한다 — 조건식이 세 호출부에 복제돼 있던 자리를 한 곳으로.
         note = ""
-        if parsed["want_yes"] and board is None and parsed["profile"] is None \
-                and since_bound is None and until_bound is None \
-                and not result.get("errors"):
+        if parsed["want_yes"] and _watermark().should_reset(
+            {"board": board, "profile": parsed["profile"],
+             "since": since_bound, "until": until_bound},
+            result,
+        ):
             try:
-                _save_baseline(home, int(time.time()))
+                _watermark().store(home, int(time.time()))
                 note = ("\n🔄 Watermark reset to now — usage re-aggregates from here")
             except OSError:
                 note = "\n⚠️ purge committed, but the watermark reset failed"
@@ -379,11 +358,11 @@ def handle_overview(args: str, *, summarise: Callable[..., dict[str, Any]],
     if parsed["want_reset"]:
         since = int(time.time())
         try:
-            _save_baseline(home, since)
+            _watermark().store(home, since)
         except OSError as exc:
             return "❌ failed to save the aggregation watermark: " + str(exc)[:150]
     elif not parsed["want_full"]:
-        since = _load_baseline(home)
+        since = _watermark().read(home)["since"]
     if since_bound is not None:
         since = since_bound
     elif until_bound is not None:

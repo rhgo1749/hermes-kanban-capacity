@@ -134,10 +134,11 @@ def _purge_summary(args: dict[str, Any]) -> str:
     result = _purge().purge(
         commands.aggregation_home(), board, profile, since, until, commit=confirm
     )
-    if confirm and board is None and profile is None and since is None and until is None \
-            and not result.get("errors"):
+    # 리셋 규칙은 watermark.should_reset이 한 곳에서 판정한다(조건식 복제 제거).
+    if confirm and commands._watermark().should_reset(
+        {"board": board, "profile": profile, "since": since, "until": until}, result):
         try:
-            commands._save_baseline(commands.hermes_home(), int(time.time()))
+            commands._watermark().store(commands.hermes_home(), int(time.time()))
         except OSError:
             pass
     return json.dumps(result, ensure_ascii=False, separators=(",", ":"))

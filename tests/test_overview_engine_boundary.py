@@ -94,7 +94,7 @@ class BaselineStateTests(unittest.TestCase):
     def test_reset_writes_under_plugin_data_not_plugin_tree(self):
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp)
-            commands._save_baseline(home, 123)
+            commands._watermark().store(home, 123)
             target = home / "plugin-data" / "kanban-usage" / "usage-baseline.json"
             self.assertTrue(target.is_file())
             self.assertEqual(json.loads(target.read_text(encoding="utf-8"))["since"], 123)
@@ -108,7 +108,7 @@ class BaselineStateTests(unittest.TestCase):
             target = home / "plugin-data" / "kanban-usage" / "usage-baseline.json"
             target.parent.mkdir(parents=True)
             target.write_text("{corrupt", encoding="utf-8")
-            self.assertIsNone(commands._load_baseline(home))
+            self.assertIsNone(commands._watermark().read(home)["since"])
 
 
 class PluginLifecycleStateTests(unittest.TestCase):
@@ -128,9 +128,9 @@ class PluginLifecycleStateTests(unittest.TestCase):
             deployed = home / "plugins" / "hermes-kanban-capacity"
             deployed.mkdir(parents=True)
             (deployed / "commands.py").write_text("# deployed\n", encoding="utf-8")
-            commands._save_baseline(home, 4242)
+            commands._watermark().store(home, 4242)
             shutil.rmtree(deployed)
-            self.assertEqual(commands._load_baseline(home), 4242)
+            self.assertEqual(commands._watermark().read(home)["since"], 4242)
 
     def test_watermark_never_written_to_forgettable_config_entry(self):
         # plugins.entries.<id> is deleted by removal and refused on managed
@@ -140,7 +140,7 @@ class PluginLifecycleStateTests(unittest.TestCase):
             home = Path(tmp)
             config = home / "config.yaml"
             config.write_text("plugins:\n  enabled: []\n", encoding="utf-8")
-            commands._save_baseline(home, 555)
+            commands._watermark().store(home, 555)
             self.assertEqual(json.loads(
                 (home / "plugin-data" / "kanban-usage" / "usage-baseline.json")
                 .read_text(encoding="utf-8"))["since"], 555)
@@ -155,13 +155,14 @@ class PluginLifecycleStateTests(unittest.TestCase):
             home = Path(tmp)
             deployed = home / "plugins" / "hermes-kanban-capacity"
             deployed.mkdir(parents=True)
-            commands._save_baseline(home, 777)
+            commands._watermark().store(home, 777)
             target = home / "plugin-data" / "kanban-usage" / "usage-baseline.json"
-            self.assertEqual(commands._load_baseline(home), 777)
+            read = commands._watermark().read
+            self.assertEqual(read(home)["since"], 777)
             shutil.rmtree(deployed)
-            self.assertEqual(commands._load_baseline(home), 777)
+            self.assertEqual(read(home)["since"], 777)
             target.unlink()
-            self.assertIsNone(commands._load_baseline(home))
+            self.assertIsNone(read(home)["since"])
 
 
 if __name__ == "__main__":
