@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import importlib.util
 import json
-import os
 import sqlite3
 import sys
 import tempfile
@@ -158,6 +157,19 @@ class PurgeModuleTests(unittest.TestCase):
         self.assertEqual(result["task_runs"], 0)  # actual deleted count, not estimate
         self.assertEqual(_count(self.home / "kanban" / "boards" / "b1" / "kanban.db", "task_runs"), 4)
 
+    def test_blank_profile_runs_are_counted_but_not_listed(self):
+        db = self.home / "kanban" / "boards" / "b1" / "kanban.db"
+        with closing(sqlite3.connect(db)) as conn, conn:
+            conn.execute("INSERT INTO task_runs VALUES (5, '', '{\"worker_session_id\":\"s-blank\"}', 180, 190)")
+            conn.execute("INSERT INTO task_runs VALUES (6, NULL, '{\"worker_session_id\":\"s-null\"}', 200, 210)")
+        result = purge.plan(self.home)
+        # The blank/NULL-profile runs are still purge targets...
+        self.assertEqual(result["task_runs"], 6)
+        # ...but an empty/None profile must never leak into the reported list.
+        self.assertNotIn("", result["profiles"])
+        self.assertNotIn(None, result["profiles"])
+        self.assertEqual(sorted(result["profiles"]), ["p1", "p2"])
+
     def test_invalid_scope_rejected(self):
         with self.assertRaises(ValueError):
             purge.plan(self.home, board="../evil")
@@ -194,6 +206,18 @@ class CommandPurgeTests(unittest.TestCase):
     def test_partial_purge_preserves_watermark(self):
         with mock.patch.object(commands, "hermes_home", return_value=self.home):
             commands.handle_overview("--purge --profile p1 --yes", summarise=lambda *a: {})
+        watermark = self.home / "plugin-data" / "kanban-usage" / "usage-baseline.json"
+        self.assertFalse(watermark.is_file())
+
+    def test_failed_full_purge_does_not_reset_watermark(self):
+        purge_mod = commands._purge()
+
+        def flaky(db, table, column, ids):
+            raise OSError("boom")
+
+        with mock.patch.object(commands, "hermes_home", return_value=self.home), \
+             mock.patch.object(purge_mod, "_delete_in", side_effect=flaky):
+            commands.handle_overview("--purge --yes", summarise=lambda *a: {})
         watermark = self.home / "plugin-data" / "kanban-usage" / "usage-baseline.json"
         self.assertFalse(watermark.is_file())
 
@@ -272,6 +296,17 @@ class ToolPurgeTests(unittest.TestCase):
         watermark = self.home / "plugin-data" / "kanban-usage" / "usage-baseline.json"
         self.assertTrue(watermark.is_file())
 
+    def test_failed_full_purge_does_not_reset_watermark(self):
+        purge_mod = self.plugin._purge()
+
+        def flaky(db, table, column, ids):
+            raise OSError("boom")
+
+        with mock.patch.object(purge_mod, "_delete_in", side_effect=flaky):
+            json.loads(self.plugin._purge_summary({"confirm": True}))
+        watermark = self.home / "plugin-data" / "kanban-usage" / "usage-baseline.json"
+        self.assertFalse(watermark.is_file())
+
     def test_purge_tool_rejects_bad_args(self):
         with self.assertRaises(ValueError):
             self.plugin._purge_summary({"board": "../evil"})
@@ -324,6 +359,26 @@ class BackendPurgeTests(unittest.TestCase):
         body = self.client.get("/api/plugins/hermes-kanban-capacity/usage/scopes").json()
         self.assertIn("b1", body["boards"])
         self.assertEqual(sorted(body["profiles"]), ["p1", "p2"])
+
+    def test_scopes_endpoint_excludes_non_profile_dirs(self):
+        # Hidden/odd directories under profiles/ must not enter the dropdown;
+        # choosing one as a purge scope would otherwise 400.
+        (self.home / "profiles" / ".hidden").mkdir(parents=True, exist_ok=True)
+        (self.home / "profiles" / "bad name").mkdir(parents=True, exist_ok=True)
+        body = self.client.get("/api/plugins/hermes-kanban-capacity/usage/scopes").json()
+        self.assertEqual(sorted(body["profiles"]), ["p1", "p2"])
+
+    def test_failed_full_purge_does_not_reset_watermark(self):
+        prefix = "/api/plugins/hermes-kanban-capacity"
+        purge_mod = self.api._load_purge()
+
+        def flaky(db, table, column, ids):
+            raise OSError("boom")
+
+        with mock.patch.object(purge_mod, "_delete_in", side_effect=flaky):
+            self.client.post(prefix + "/usage/purge", json={"confirm": True})
+        watermark = self.home / "plugin-data" / "kanban-usage" / "usage-baseline.json"
+        self.assertFalse(watermark.is_file())
 
     def test_usage_endpoint_honors_period_params(self):
         prefix = "/api/plugins/hermes-kanban-capacity"

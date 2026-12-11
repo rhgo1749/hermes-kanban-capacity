@@ -150,7 +150,8 @@ def _scan(home: Path, board: str | None, profile: str | None,
             if _matches_time(row["started_at"], row["ended_at"], since, until) \
                     and (profile is None or raw_profile == profile):
                 targets.add(row["id"])
-                profiles.add(raw_profile)
+                if raw_profile:
+                    profiles.add(raw_profile)
         if targets:
             target_by_board[slug] = targets
     return target_by_board, board_paths, profiles
@@ -192,16 +193,17 @@ def purge(home: Path, board: str | None = None, profile: str | None = None,
 
     On commit the returned ``task_runs`` count is the rows ACTUALLY removed
     (summed ``cursor.rowcount``), not the dry-run estimate. Sessions are never
-    touched — see the module docstring.
+    touched — see the module docstring. One scan per call; in a committed purge
+    a board whose DELETE failed is dropped from ``boards`` so it is not reported
+    as purged.
     """
     usage = _usage()
     _validate_scope(usage, board, profile, since, until)
-    result = plan(home, board, profile, since, until)
     if not commit:
-        return result
+        return plan(home, board, profile, since, until)
 
     errors: list[str] = []
-    target_by_board, board_paths, _profiles = _scan(home, board, profile, since, until)
+    target_by_board, board_paths, profiles = _scan(home, board, profile, since, until)
     deleted_runs = 0
     for slug in sorted(target_by_board):
         ids = sorted(target_by_board[slug])
@@ -211,8 +213,12 @@ def purge(home: Path, board: str | None = None, profile: str | None = None,
         except (OSError, sqlite3.Error) as exc:
             errors.append(f"{slug}: {type(exc).__name__}: {exc}")
             del target_by_board[slug]
-
-    result["commit"] = True
-    result["task_runs"] = deleted_runs
-    result["errors"] = errors
-    return result
+    return {
+        "schema_id": SCHEMA_ID,
+        "commit": True,
+        "scope": {"board": board, "profile": profile, "since": since, "until": until},
+        "boards": sorted(target_by_board),
+        "task_runs": deleted_runs,
+        "profiles": sorted(profiles),
+        "errors": errors,
+    }

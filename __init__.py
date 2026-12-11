@@ -134,7 +134,8 @@ def _purge_summary(args: dict[str, Any]) -> str:
     result = _purge().purge(
         commands.aggregation_home(), board, profile, since, until, commit=confirm
     )
-    if confirm and board is None and profile is None and since is None and until is None:
+    if confirm and board is None and profile is None and since is None and until is None \
+            and not result.get("errors"):
         try:
             commands._save_baseline(commands.hermes_home(), int(time.time()))
         except OSError:

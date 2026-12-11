@@ -359,9 +359,12 @@ def handle_overview(args: str, *, summarise: Callable[..., dict[str, Any]],
         # A FULL purge (empty scope) commits a "re-aggregate from now" intent, so
         # move the watermark to now. A partial purge preserves the watermark —
         # moving the global window would hide the surviving boards/profiles.
+        # A failed commit (errors) must NOT reset it: surviving task_runs would
+        # fall below the new lower bound and vanish from the report.
         note = ""
         if parsed["want_yes"] and board is None and parsed["profile"] is None \
-                and since_bound is None and until_bound is None:
+                and since_bound is None and until_bound is None \
+                and not result.get("errors"):
             try:
                 _save_baseline(home, int(time.time()))
                 note = ("\n🔄 Watermark reset to now — usage re-aggregates from here")

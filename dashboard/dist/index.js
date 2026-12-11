@@ -286,8 +286,8 @@
       usageScopeAll: "전체",
       usagePurge: "사용량 삭제",
       usagePurgeConfirm: "삭제 확정",
-      usagePurgeWould: "{runs}회 실행, 프로필 {profiles} 삭제 예정",
-      usagePurgeDone: "{runs}회 실행, 프로필 {profiles} 삭제 완료",
+      usagePurgeWould: "{runs}회 실행 삭제 예정 — 대상 프로필: {profiles}",
+      usagePurgeDone: "{runs}회 실행 삭제 완료 — 대상 프로필: {profiles}",
       usagePurgeNoProfiles: "없음",
     },
     zh: {

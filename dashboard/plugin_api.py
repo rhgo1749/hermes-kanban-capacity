@@ -1008,7 +1008,10 @@ def post_usage_purge(request: Request, payload: Any = Body(...)) -> dict[str, An
         ) from exc
     # A FULL purge (empty scope) commits a re-aggregate-from-now intent: move the
     # watermark. A partial purge preserves it so surviving boards stay visible.
-    if confirm and board is None and profile is None and since is None and until is None:
+    # A failed commit (errors) must NOT reset it — surviving task_runs would fall
+    # below the new lower bound and vanish from the report.
+    if confirm and board is None and profile is None and since is None and until is None \
+            and not result.get("errors"):
         try:
             _save_watermark(home, int(time.time()))
         except OSError:
@@ -1025,17 +1028,22 @@ def get_usage_scopes() -> dict[str, Any]:
     """
     home = _aggregation_home(_dashboard_home())
     boards: list[str] = []
-    try:
-        boards = [slug for slug, _path in _load_usage().boards(home)]
-    except Exception:
-        boards = []
     profiles: list[str] = []
     try:
-        profiles_root = home / "profiles"
-        if profiles_root.is_dir():
-            profiles = sorted(p.name for p in profiles_root.iterdir() if p.is_dir() and p.name)
-    except OSError:
-        profiles = []
+        usage = _load_usage()
+        boards = [slug for slug, _path in usage.boards(home)]
+    except Exception:
+        usage = None
+    if usage is not None:
+        # Only PROFILE_RE-matching names: a hidden/odd directory must not enter
+        # the dropdown and later trigger a 400 when chosen as a purge scope.
+        try:
+            profiles_root = home / "profiles"
+            if profiles_root.is_dir():
+                profiles = sorted(p.name for p in profiles_root.iterdir()
+                                  if p.is_dir() and usage.PROFILE_RE.fullmatch(p.name))
+        except OSError:
+            profiles = []
     return {"boards": boards, "profiles": profiles}
 
 
