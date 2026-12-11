@@ -856,6 +856,25 @@ def _load_usage():
     return module
 
 
+#: The plugin's purge write path, shipped beside the read engine. The dashboard
+#: is its only HTTP consumer; dry-run by default, ``confirm`` commits.
+_PURGE_FILE = Path(__file__).resolve().parent.parent / "purge.py"
+_PURGE_MODULE = "hermes_kanban_capacity_purge"
+
+
+def _load_purge():
+    cached = sys.modules.get(_PURGE_MODULE)
+    if cached is not None:
+        return cached
+    spec = importlib.util.spec_from_file_location(_PURGE_MODULE, _PURGE_FILE)
+    if spec is None or spec.loader is None:
+        raise RuntimeError("purge module unavailable")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[_PURGE_MODULE] = module
+    spec.loader.exec_module(module)
+    return module
+
+
 def _aggregation_home(home: Path) -> Path:
     # Boards live at the home root, so a profile-scoped dashboard process
     # aggregates the parent home — the same rule commands.aggregation_home
@@ -905,13 +924,19 @@ def _bridge_providers(cfg: Mapping[str, Any]) -> list[str]:
 
 
 @router.get("/usage")
-def get_usage() -> dict[str, Any]:
+def get_usage(since: Optional[str] = None, until: Optional[str] = None) -> dict[str, Any]:
     home = _dashboard_home()
     watermark = _watermark(home)
     bridge = _bridge_providers(_runtime_config())
     try:
         usage = _load_usage()
-        report = usage.summarise(_aggregation_home(home), None, watermark["since"], None)
+        # An explicit ?since/?until overrides the watermark window for a bounded
+        # query; the watermark itself is never moved by a read.
+        lower = watermark["since"]
+        if since is not None:
+            lower = usage.parse_since(since)
+        upper = usage.parse_since(until) if until is not None else None
+        report = usage.summarise(_aggregation_home(home), None, lower, upper)
     except Exception as exc:  # read fail-open: a report is never fabricated or zeroed
         return {
             "watermark": watermark,
@@ -920,6 +945,41 @@ def get_usage() -> dict[str, Any]:
             "error": f"{type(exc).__name__}: {exc}"[:300],
         }
     return {"watermark": watermark, "bridge_providers": bridge, "report": report, "error": None}
+
+
+@router.post("/usage/purge")
+def post_usage_purge(request: Request, payload: Any = Body(...)) -> dict[str, Any]:
+    """Delete usage data for a scope. Dry-run unless ``confirm`` is true.
+
+    Body: ``{board?, profile?, since?, until?, confirm?}``. Time bounds are
+    epoch-second or date strings parsed by the engine. A mutation, so it
+    re-asserts the verified dashboard identity like ``PATCH /limits``.
+    """
+    _require_write_operator(request)
+    if not isinstance(payload, dict):
+        raise HTTPException(status_code=400, detail="body must be an object")
+    home = _dashboard_home()
+    usage = _load_usage()
+    board = payload.get("board")
+    profile = payload.get("profile")
+    if board is not None and (not isinstance(board, str) or not usage.BOARD_RE.fullmatch(board)):
+        raise HTTPException(status_code=400, detail="invalid board scope")
+    bounds: list[int | None] = []
+    for key in ("since", "until"):
+        value = payload.get(key)
+        if value is not None and not isinstance(value, str):
+            raise HTTPException(status_code=400, detail="time bounds must be epoch or date strings")
+        bounds.append(usage.parse_since(value) if value is not None else None)
+    since, until = bounds
+    confirm = payload.get("confirm") is True
+    try:
+        return _load_purge().purge(
+            _aggregation_home(home), board, profile, since, until, commit=confirm
+        )
+    except Exception as exc:
+        raise HTTPException(
+            status_code=500, detail=f"purge failed: {type(exc).__name__}: {exc}"[:300]
+        ) from exc
 
 
 # ---------------------------------------------------------------------------

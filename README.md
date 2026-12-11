@@ -60,9 +60,14 @@ A direct gateway slash command that renders Kanban worker token usage straight f
 /kanban-usage --full          # full history across all boards
 /kanban-usage my-board --json # machine-readable JSON for one board
 /kanban-usage --reset         # move the watermark to now (explicit user action)
+/kanban-usage --since 2026-12-01 --until 2026-12-08  # bounded window
+/kanban-usage --purge                          # dry-run: counts of rows to delete
+/kanban-usage --purge --board my-board --yes   # commit deletion for one board
+/kanban-usage --purge --profile scout --since 2026-12-01 --yes
 ```
 
-- **Watermark filtering, never deletion** — The watermark lives at `<HERMES_HOME>/plugin-data/kanban-usage/usage-baseline.json`, survives plugin upgrades and removals, and filters views without modifying Kanban history.
+- **Watermark filtering, never deletion (reads)** — The watermark lives at `<HERMES_HOME>/plugin-data/kanban-usage/usage-baseline.json`, survives plugin upgrades and removals, and filters views without modifying Kanban history. `--since`/`--until` bound a query window without moving the watermark.
+- **Purge is the only write path** — `/kanban-usage --purge` deletes usage data for an explicit scope (board / profile / time range). It is dry-run by default and prints the counts that would be deleted; `--yes` commits. It removes the kanban `task_runs` rows in scope and the profile `sessions` / `session_model_usage` rows those runs referenced, deleting a session only when no surviving run references it, so a shared session is never stripped from a run that stays. The read engine itself remains strictly read-only.
 - **Explicit coverage semantics** — Processed tokens are grouped by profile, `provider/model`, and board as `read` (full context consumed per model call, cache included) and `write` (generated output) — the only magnitude comparable across providers that split cache differently. Model rows add a cache-hit share, rendered `unknown` whenever the provider reports no cache split or the row is a bridge estimate. Runs without attributable tokens are labeled *unobserved* with explicit missingness reasons (such as `worker_session_id_missing`, `session_not_found`, or `duplicate_worker_session`) — unknown usage is never reported as zero.
 
 Example output from a seeded two-board home:
