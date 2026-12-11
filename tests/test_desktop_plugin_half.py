@@ -329,8 +329,10 @@ def test_language_selector_sits_in_the_header_away_from_the_tab_row():
     select_at = page.index("id: 'hkc-desktop-language'", label_open)
     refresh_at = page.index("ActionButton, { onClick: refresh", select_at)
 
-    assert header_at < label_open < select_at < refresh_at, (
-        "the selector lives in the header toolbar, immediately left of Refresh"
+    row_at = page.index("border-b border-(--ui-border)")
+    assert header_at < label_open < select_at < refresh_at < row_at, (
+        "the selector lives in the header toolbar, immediately left of Refresh — and before "
+        "the tab row, so moving it back into the tabs cannot pass silently"
     )
 
     # 헤더와 툴바가 좁은 폭에서 겹치지 않게 나눈다 — 제목/부제가 내려와도 정렬 유지.
