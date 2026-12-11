@@ -1327,7 +1327,10 @@
       if (window && window.since) params.push("since=" + encodeURIComponent(window.since));
       if (window && window.until) params.push("until=" + encodeURIComponent(window.until));
       if (board) params.push("board=" + encodeURIComponent(board));
-      if (profile) params.push("profile=" + encodeURIComponent(profile));
+      // 프로필 와이어 키는 usage_profile — 게이트웨이가 ?profile=를 플러그인 요청의
+      // 프로필 스코프 선택기로 쓰므로(보드와 달리) 그대로 보내면 보조 프로필을 고를
+      // 때 그 스코프로 hijack돼 user 플러그인이 거부된다(404 "Plugin not found").
+      if (profile) params.push("usage_profile=" + encodeURIComponent(profile));
       return SDK.fetchJSON(API + "/usage" + (params.length ? "?" + params.join("&") : "")).then(function (payload) {
         setUsageEnvelope(payload);
         setUsageError(null);

@@ -237,8 +237,8 @@ def test_usage_query_carries_board_and_profile_scope():
     assert "if (usageBoard) params.push('board=' + encodeURIComponent(usageBoard))" in usage_block, (
         "the usage queryFn sends the board scope only when one is selected"
     )
-    assert "if (usageProfile) params.push('profile=' + encodeURIComponent(usageProfile))" in usage_block, (
-        "the usage queryFn sends the profile scope only when one is selected"
+    assert "if (usageProfile) params.push('usage_profile=' + encodeURIComponent(usageProfile))" in usage_block, (
+        "the usage queryFn sends the profile scope under usage_profile (not the gateway's reserved ?profile= scope key) only when one is selected"
     )
 
 
