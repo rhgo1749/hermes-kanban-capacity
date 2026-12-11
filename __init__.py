@@ -104,8 +104,8 @@ def register(ctx: Any) -> None:
     ctx.register_command(
         "kanban-usage",
         handler=_overview_handler(ctx),
-        description="Read-only Kanban worker token usage by profile and model (--reset=move the aggregation watermark, --full=entire history)",
-        args_hint="[board] [--full|--reset|--json]",
+        description="Read-only Kanban worker token usage by profile and model (--reset=move the aggregation watermark, --full=entire history, --since/--until=bounded window, --purge=delete usage data, dry-run unless --yes)",
+        args_hint="[board] [--full|--reset|--json] [--since t] [--until t] | --purge [board] [--profile p] [--since t] [--until t] [--yes]",
     )
 
     name = "kanban_usage_summary"

@@ -449,6 +449,39 @@
   gap: 8px;
 }
 
+/* Issue #27: the Usage tab's period window controls. The From/To fields are
+   text inputs (epoch seconds or date strings), so they need their own control
+   rule — the shared input rule above only targets type="number". */
+.hkc-usage-period-fields {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.hkc-usage-period-field {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 500;
+}
+
+.hkc-usage-period-field input {
+  min-height: 44px;
+  max-width: 100%;
+  border: 1px solid var(--color-border, color-mix(in srgb, currentColor 18%, transparent));
+  border-radius: 6px;
+  padding: 10px 12px;
+  color: inherit;
+  background: var(--color-card, color-mix(in srgb, currentColor 3%, transparent));
+  font: inherit;
+  font-size: 14px;
+  line-height: 20px;
+}
+
 .hkc-inline-message,
 .hkc-error,
 .hkc-success,

@@ -147,6 +147,13 @@
       usageNoBoards: "No boards reported runs in this window.",
       usageLoadFailed: "Usage report failed to load",
       retryUsage: "Retry loading usage",
+      usagePeriodFrom: "From",
+      usagePeriodTo: "To",
+      usagePeriodApply: "Apply window",
+      usagePurge: "Purge usage",
+      usagePurgeConfirm: "Confirm purge",
+      usagePurgeWould: "Would purge {runs} runs, {sessions} sessions",
+      usagePurgeDone: "Purged {runs} runs, {sessions} sessions",
     },
     ko: {
       pageTitle: "Kanban Capacity",
@@ -267,6 +274,13 @@
       usageNoBoards: "이 집계 기간에 실행을 보고한 보드가 없습니다.",
       usageLoadFailed: "사용량 보고 불러오기 실패",
       retryUsage: "사용량 다시 불러오기",
+      usagePeriodFrom: "시작",
+      usagePeriodTo: "끝",
+      usagePeriodApply: "기간 적용",
+      usagePurge: "사용량 삭제",
+      usagePurgeConfirm: "삭제 확정",
+      usagePurgeWould: "{runs}회 실행, {sessions}개 세션 삭제 예정",
+      usagePurgeDone: "{runs}회 실행, {sessions}개 세션 삭제 완료",
     },
     zh: {
       pageTitle: "Kanban Capacity",
@@ -387,6 +401,13 @@
       usageNoBoards: "此窗口内没有看板报告运行。",
       usageLoadFailed: "用量报告加载失败",
       retryUsage: "重新加载用量",
+      usagePeriodFrom: "起始",
+      usagePeriodTo: "截止",
+      usagePeriodApply: "应用窗口",
+      usagePurge: "清除用量",
+      usagePurgeConfirm: "确认清除",
+      usagePurgeWould: "将清除 {runs} 次运行、{sessions} 个会话",
+      usagePurgeDone: "已清除 {runs} 次运行、{sessions} 个会话",
     },
     ja: {
       pageTitle: "Kanban Capacity",
@@ -507,6 +528,13 @@
       usageNoBoards: "この窓に実行を報告したボードはありません。",
       usageLoadFailed: "使用量レポートの読み込みに失敗",
       retryUsage: "使用量を再読み込み",
+      usagePeriodFrom: "開始",
+      usagePeriodTo: "終了",
+      usagePeriodApply: "期間を適用",
+      usagePurge: "使用量を削除",
+      usagePurgeConfirm: "削除を確認",
+      usagePurgeWould: "{runs} 回の実行、{sessions} 件のセッションを削除します",
+      usagePurgeDone: "{runs} 回の実行、{sessions} 件のセッションを削除しました",
     },
   };
 
@@ -639,9 +667,18 @@
     const read = overall.known_only_read_tokens;
     const write = overall.known_only_output_tokens;
     const processed = typeof read === "number" && typeof write === "number" ? read + write : null;
-    const windowLabel = envelope.watermark && envelope.watermark.set_at
-      ? t("usageWindowSince", { when: envelope.watermark.set_at })
-      : t("usageWindowFull");
+    // An applied period window replaces the watermark label; with no explicit
+    // window the watermark-based label still renders (full history when the
+    // watermark is absent).
+    const explicitWindow = props.window && (props.window.since || props.window.until) ? props.window : null;
+    const windowLabel = explicitWindow
+      ? (explicitWindow.since
+          ? t("usageWindowSince", { when: explicitWindow.since })
+            + (explicitWindow.until ? " – " + explicitWindow.until : "")
+          : String(explicitWindow.until))
+      : envelope.watermark && envelope.watermark.set_at
+        ? t("usageWindowSince", { when: envelope.watermark.set_at })
+        : t("usageWindowFull");
     const entries = function (source, keys) {
       return Object.keys(source || {}).map(function (key) {
         const bucket = source[key] || {};
@@ -715,6 +752,81 @@
             { id: "runs", label: t("usageObservedColumn"), numeric: true, cell: function (r) { return tokenText(r.known_runs, unobserved) + " / " + tokenText(r.runs, unobserved); } },
           ],
         }) : h("p", { className: "hkc-helper" }, t("usageNoBoards")))));
+  }
+
+  // Issue #27: period-scoped read controls for the Usage tab. From/To accept
+  // epoch seconds or date strings (the engine's parse_since formats); Apply
+  // refetches /usage with only the non-empty bounds. The watermark window
+  // label still renders when no explicit window is applied.
+  function UsagePeriodControls(props) {
+    return h("section", { className: "hkc-card hkc-usage-period" },
+      h("div", { className: "hkc-usage-period-fields" },
+        h("label", { className: "hkc-usage-period-field", htmlFor: "hkc-usage-from" },
+          h("span", null, props.t("usagePeriodFrom")),
+          h("input", {
+            id: "hkc-usage-from",
+            type: "text",
+            value: props.from,
+            "aria-label": props.t("usagePeriodFrom"),
+            disabled: props.busy,
+            onChange: function (event) { props.onFrom(event.target.value); },
+          })),
+        h("label", { className: "hkc-usage-period-field", htmlFor: "hkc-usage-to" },
+          h("span", null, props.t("usagePeriodTo")),
+          h("input", {
+            id: "hkc-usage-to",
+            type: "text",
+            value: props.to,
+            "aria-label": props.t("usagePeriodTo"),
+            disabled: props.busy,
+            onChange: function (event) { props.onTo(event.target.value); },
+          })),
+        h("button", {
+          type: "button",
+          disabled: props.busy,
+          onClick: props.onApply,
+        }, props.t("usagePeriodApply"))));
+  }
+
+  // Issue #27: the purge control. Dry-run first (the endpoint deletes nothing
+  // without confirm:true), then a second click commits. The counts rendered
+  // are exactly the endpoint's task_runs/sessions — never fabricated, never
+  // zero-filled; errors[] render verbatim when the endpoint returns them.
+  function UsagePurgePanel(props) {
+    const t = props.t;
+    const result = props.result;
+    const errors = result && Array.isArray(result.errors) ? result.errors : [];
+    return h("section", { className: "hkc-card hkc-usage-purge" },
+      h("div", { className: "hkc-editor-actions" },
+        h("button", {
+          type: "button",
+          disabled: props.busy,
+          onClick: props.onDryRun,
+        }, t("usagePurge")),
+        result && result.commit === false
+          ? h("button", {
+              type: "button",
+              disabled: props.busy,
+              onClick: props.onConfirm,
+            }, t("usagePurgeConfirm"))
+          : null),
+      result
+        ? h("p", { className: "hkc-helper", role: "status" },
+            result.commit === true
+              ? t("usagePurgeDone", { runs: result.task_runs, sessions: result.sessions })
+              : t("usagePurgeWould", { runs: result.task_runs, sessions: result.sessions }))
+        : null,
+      errors.length
+        ? h("div", { className: "hkc-error", role: "alert" },
+            errors.map(function (entry, index) {
+              return h("p", { key: String(index) }, String(entry));
+            }))
+        : null,
+      props.error
+        ? h("div", { className: "hkc-error", role: "alert" },
+            h("span", null, t(props.error.key)),
+            h(TechnicalDetails, { error: props.error, label: t("technicalDetails") }))
+        : null);
   }
 
   function settingLabel(key) {
@@ -1124,6 +1236,17 @@
     const [usageEnvelope, setUsageEnvelope] = hooks.useState(null);
     const [usageError, setUsageError] = hooks.useState(null);
     const [usageLoading, setUsageLoading] = hooks.useState(false);
+    // Issue #27: period-window drafts + the applied window, and the purge
+    // control's result/busy/error state.
+    const [usageFrom, setUsageFrom] = hooks.useState("");
+    const [usageTo, setUsageTo] = hooks.useState("");
+    const [usageWindow, setUsageWindow] = hooks.useState(null);
+    const [purgeResult, setPurgeResult] = hooks.useState(null);
+    const [purgeBusy, setPurgeBusy] = hooks.useState(false);
+    const [purgeError, setPurgeError] = hooks.useState(null);
+    // Issue #27 review: the scope captured by the last dry-run; Confirm
+    // re-sends exactly this scope, never a window that changed in between.
+    const [purgeScope, setPurgeScope] = hooks.useState(null);
 
     const t = function (key, values) { return text(locale, key, values); };
 
@@ -1141,9 +1264,15 @@
 
     hooks.useEffect(function () { load(); }, [load]);
 
-    const loadUsage = hooks.useCallback(function () {
+    // Issue #27: an applied period window bounds the read via ?since/&until
+    // (only non-empty bounds are sent); the watermark is never moved by a
+    // read, so the same window can be re-applied on refresh.
+    const loadUsage = hooks.useCallback(function (window) {
       setUsageLoading(true);
-      return SDK.fetchJSON(API + "/usage").then(function (payload) {
+      const params = [];
+      if (window && window.since) params.push("since=" + encodeURIComponent(window.since));
+      if (window && window.until) params.push("until=" + encodeURIComponent(window.until));
+      return SDK.fetchJSON(API + "/usage" + (params.length ? "?" + params.join("&") : "")).then(function (payload) {
         setUsageEnvelope(payload);
         setUsageError(null);
       }).catch(function (error) {
@@ -1156,15 +1285,69 @@
     // The header refresh button follows the active tab: the Usage tab owns
     // its own report endpoint, so refreshing there must reload /usage.
     const refreshActive = hooks.useCallback(function () {
-      if (view === "usage") return loadUsage();
+      if (view === "usage") return loadUsage(usageWindow);
       return load();
-    }, [view, load, loadUsage]);
+    }, [view, load, loadUsage, usageWindow]);
 
     // The usage engine scans every board DB and profile state DB; it loads
     // on first use of the tab, never alongside the capacity view.
     hooks.useEffect(function () {
-      if (view === "usage" && usageEnvelope === null && !usageLoading && !usageError) loadUsage();
-    }, [view, usageEnvelope, usageLoading, usageError, loadUsage]);
+      if (view === "usage" && usageEnvelope === null && !usageLoading && !usageError) loadUsage(usageWindow);
+    }, [view, usageEnvelope, usageLoading, usageError, loadUsage, usageWindow]);
+
+    // Issue #27 review: any period-window change invalidates a pending
+    // purge dry-run — its result (and the Confirm button) and its captured
+    // scope — so a stale scope, especially a full-history one, can never be
+    // committed by a second click.
+    const invalidatePurge = function () {
+      setPurgeResult(null);
+      setPurgeError(null);
+      setPurgeScope(null);
+    };
+    // Apply refetches with the bounded window; empty bounds clear it back to
+    // the watermark window.
+    const applyUsageWindow = function () {
+      const next = { since: usageFrom.trim(), until: usageTo.trim() };
+      const bounded = next.since || next.until ? next : null;
+      setUsageWindow(bounded);
+      invalidatePurge();
+      return loadUsage(bounded);
+    };
+
+    // Issue #27: purge is a mutation — dry-run first (the endpoint deletes
+    // nothing without confirm:true), then Confirm re-POSTs with confirm:true.
+    // The body scopes to the applied period window when one is set; the
+    // rendered counts are exactly what the endpoint returns.
+    const runPurge = function (confirm) {
+      setPurgeBusy(true);
+      setPurgeError(null);
+      // Issue #27 review: Confirm commits the exact scope of the last
+      // dry-run; a dry-run captures its scope so the second click can never
+      // widen it to a window that changed in between.
+      const scope = confirm && purgeScope ? purgeScope : {
+        since: (usageWindow && usageWindow.since) || "",
+        until: (usageWindow && usageWindow.until) || "",
+      };
+      const body = {};
+      if (scope.since) body.since = scope.since;
+      if (scope.until) body.until = scope.until;
+      if (confirm) body.confirm = true;
+      return SDK.fetchJSON(API + "/usage/purge", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      }).then(function (payload) {
+        setPurgeResult(payload);
+        if (!confirm) setPurgeScope({ since: scope.since, until: scope.until });
+        // A committed purge changed the data the report reads; refetch so the
+        // tab never shows pre-purge numbers as current.
+        if (confirm) loadUsage(usageWindow);
+      }).catch(function (error) {
+        setPurgeError(describeError(error, "save"));
+      }).finally(function () {
+        setPurgeBusy(false);
+      });
+    };
 
     const chooseLocale = function (nextLocale) {
       const safeLocale = normalizeLocale(nextLocale);
@@ -1375,7 +1558,33 @@
         h("p", null, t("staleRefresh")),
         h(TechnicalDetails, { error: usageError, label: t("technicalDetails") })) : null,
       view === "usage"
-        ? h(UsageReport, { t: t, envelope: usageEnvelope, loading: usageLoading, onRetry: loadUsage })
+        ? h(React.Fragment, null,
+            h(UsagePeriodControls, {
+              t: t,
+              from: usageFrom,
+              to: usageTo,
+              busy: usageLoading || purgeBusy,
+              // Issue #27 review: editing a bound invalidates any pending
+              // dry-run before Apply even lands the new window.
+              onFrom: function (value) { setUsageFrom(value); invalidatePurge(); },
+              onTo: function (value) { setUsageTo(value); invalidatePurge(); },
+              onApply: applyUsageWindow,
+            }),
+            h(UsagePurgePanel, {
+              t: t,
+              result: purgeResult,
+              error: purgeError,
+              busy: purgeBusy,
+              onDryRun: function () { runPurge(false); },
+              onConfirm: function () { runPurge(true); },
+            }),
+            h(UsageReport, {
+              t: t,
+              envelope: usageEnvelope,
+              loading: usageLoading,
+              onRetry: function () { loadUsage(usageWindow); },
+              window: usageWindow,
+            }))
         : h(React.Fragment, null,
             loadError && data ? h("div", { className: "hkc-warning", role: "alert" },
               h("p", null, t("staleRefresh")),

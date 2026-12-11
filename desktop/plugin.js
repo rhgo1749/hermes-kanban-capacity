@@ -205,6 +205,13 @@ const LOCALES = {
     usageNoBoards: "No boards reported runs in this window.",
     usageLoadFailed: "Usage report failed to load",
     retryUsage: "Retry loading usage",
+    usagePeriodFrom: "From",
+    usagePeriodTo: "To",
+    usagePeriodApply: "Apply window",
+    usagePurge: "Purge usage",
+    usagePurgeConfirm: "Confirm purge",
+    usagePurgeWould: (runs, sessions) => `Would purge ${runs} runs, ${sessions} sessions`,
+    usagePurgeDone: (runs, sessions) => `Purged ${runs} runs, ${sessions} sessions`,
   },
   ko: {
     pageTitle: "Kanban Capacity",
@@ -325,6 +332,13 @@ const LOCALES = {
     usageNoBoards: "이 집계 기간에 실행을 보고한 보드가 없습니다.",
     usageLoadFailed: "사용량 보고 불러오기 실패",
     retryUsage: "사용량 다시 불러오기",
+    usagePeriodFrom: "시작",
+    usagePeriodTo: "끝",
+    usagePeriodApply: "기간 적용",
+    usagePurge: "사용량 삭제",
+    usagePurgeConfirm: "삭제 확정",
+    usagePurgeWould: (runs, sessions) => `${runs}회 실행, ${sessions}개 세션 삭제 예정`,
+    usagePurgeDone: (runs, sessions) => `${runs}회 실행, ${sessions}개 세션 삭제 완료`,
   },
   zh: {
     pageTitle: "Kanban Capacity",
@@ -445,6 +459,13 @@ const LOCALES = {
     usageNoBoards: "此窗口内没有看板报告运行。",
     usageLoadFailed: "用量报告加载失败",
     retryUsage: "重新加载用量",
+    usagePeriodFrom: "起始",
+    usagePeriodTo: "截止",
+    usagePeriodApply: "应用窗口",
+    usagePurge: "清除用量",
+    usagePurgeConfirm: "确认清除",
+    usagePurgeWould: (runs, sessions) => `将清除 ${runs} 次运行、${sessions} 个会话`,
+    usagePurgeDone: (runs, sessions) => `已清除 ${runs} 次运行、${sessions} 个会话`,
   },
   ja: {
     pageTitle: "Kanban Capacity",
@@ -565,6 +586,13 @@ const LOCALES = {
     usageNoBoards: "この窓に実行を報告したボードはありません。",
     usageLoadFailed: "使用量レポートの読み込みに失敗",
     retryUsage: "使用量を再読み込み",
+    usagePeriodFrom: "開始",
+    usagePeriodTo: "終了",
+    usagePeriodApply: "期間を適用",
+    usagePurge: "使用量を削除",
+    usagePurgeConfirm: "削除を確認",
+    usagePurgeWould: (runs, sessions) => `${runs} 回の実行、${sessions} 件のセッションを削除します`,
+    usagePurgeDone: (runs, sessions) => `${runs} 回の実行、${sessions} 件のセッションを削除しました`,
   },
 }
 
@@ -962,6 +990,81 @@ function entriesOf(source) {
     })
 }
 
+// Issue #27: period-scoped read controls for the Usage tab. From/To accept
+// epoch seconds or date strings (the engine's parse_since formats); Apply
+// refetches /usage with only the non-empty bounds. The watermark window
+// label still renders when no explicit window is applied.
+function UsagePeriodControls(props) {
+  const { t } = props
+  const inputClass = 'min-w-0 rounded-[2.5px] border border-(--ui-border) bg-transparent px-2 py-1 text-[0.8125rem] outline-hidden focus-visible:border-ring'
+  return jsxs('div', { className: 'flex flex-wrap items-end gap-2', children: [
+    jsxs('label', { className: 'flex items-center gap-1.5 text-[0.8125rem] font-medium', htmlFor: 'hkc-desktop-usage-from', children: [
+      jsx('span', { children: t('usagePeriodFrom') }),
+      jsx('input', {
+        id: 'hkc-desktop-usage-from',
+        type: 'text',
+        value: props.from,
+        'aria-label': t('usagePeriodFrom'),
+        disabled: props.busy,
+        className: inputClass,
+        onChange: function (event) { props.onFrom(event.target.value) },
+      }),
+    ] }),
+    jsxs('label', { className: 'flex items-center gap-1.5 text-[0.8125rem] font-medium', htmlFor: 'hkc-desktop-usage-to', children: [
+      jsx('span', { children: t('usagePeriodTo') }),
+      jsx('input', {
+        id: 'hkc-desktop-usage-to',
+        type: 'text',
+        value: props.to,
+        'aria-label': t('usagePeriodTo'),
+        disabled: props.busy,
+        className: inputClass,
+        onChange: function (event) { props.onTo(event.target.value) },
+      }),
+    ] }),
+    jsx(ActionButton, { disabled: props.busy, onClick: props.onApply, children: t('usagePeriodApply') }),
+  ] })
+}
+
+// Issue #27: the purge control. Dry-run first (the endpoint deletes nothing
+// without confirm:true), then a second click commits. The counts rendered
+// are exactly the endpoint's task_runs/sessions — never fabricated, never
+// zero-filled; errors[] render verbatim when the endpoint returns them.
+function UsagePurgePanel(props) {
+  const { t } = props
+  const result = props.result
+  const errors = result && Array.isArray(result.errors) ? result.errors : []
+  return jsxs('div', { className: 'flex flex-col gap-2', children: [
+    jsxs('div', { className: 'flex flex-wrap items-center gap-2', children: [
+      jsx(ActionButton, { disabled: props.busy, onClick: props.onDryRun, children: t('usagePurge') }),
+      result && result.commit === false
+        ? jsx(ActionButton, { disabled: props.busy, onClick: props.onConfirm, children: t('usagePurgeConfirm') })
+        : null,
+    ] }),
+    result
+      ? jsx('p', {
+          className: 'text-[0.75rem] text-(--ui-text-secondary)',
+          role: 'status',
+          children: result.commit === true
+            ? t('usagePurgeDone', result.task_runs, result.sessions)
+            : t('usagePurgeWould', result.task_runs, result.sessions),
+        })
+      : null,
+    errors.length
+      ? jsx('div', { className: 'flex flex-col gap-1', role: 'alert', children:
+          errors.map(function (entry, index) {
+            return jsx('p', { key: String(index), className: 'text-[0.75rem]', children: String(entry) })
+          }) })
+      : null,
+    props.error
+      ? jsxs('div', { className: 'flex flex-col gap-1', role: 'alert', children: [
+          jsx('p', { className: 'text-[0.75rem]', children: t(props.error.key) }),
+          jsx(TechnicalDetails, { details: props.error.details, label: t('technicalDetails') }),
+        ] })
+      : null,
+  ] })
+}
+
 function UsageView(props) {
   const { t, query, onRetry } = props
   if (query.isFetching && !query.data) {
@@ -992,10 +1095,18 @@ function UsageView(props) {
   const read = overall.known_only_read_tokens
   const write = overall.known_only_output_tokens
   const processed = isNumeric(read) && isNumeric(write) ? read + write : null
+  // An applied period window replaces the watermark label; with no explicit
+  // window the watermark-based label still renders (full history when the
+  // watermark is absent).
+  const explicitWindow = props.window && (props.window.since || props.window.until) ? props.window : null
   const windowLabel =
-    envelope.watermark && envelope.watermark.set_at
-      ? t('usageWindowSince', envelope.watermark.set_at)
-      : t('usageWindowFull')
+    explicitWindow
+      ? (explicitWindow.since
+          ? t('usageWindowSince', explicitWindow.since) + (explicitWindow.until ? ' – ' + explicitWindow.until : '')
+          : String(explicitWindow.until))
+      : envelope.watermark && envelope.watermark.set_at
+        ? t('usageWindowSince', envelope.watermark.set_at)
+        : t('usageWindowFull')
   const profiles = entriesOf(overall.by_profile).map(function (row) {
     return Object.assign({ name: row.key }, row)
   })
@@ -1192,6 +1303,17 @@ function CapacityPage(props) {
   const [busyKeys, setBusyKeys] = useState({})
   const [rowErrors, setRowErrors] = useState({})
   const [rowNotes, setRowNotes] = useState({})
+  // Issue #27: period-window drafts + the applied window, and the purge
+  // control's result/busy/error state.
+  const [usageFrom, setUsageFrom] = useState('')
+  const [usageTo, setUsageTo] = useState('')
+  const [usageWindow, setUsageWindow] = useState(null)
+  const [purgeResult, setPurgeResult] = useState(null)
+  const [purgeBusy, setPurgeBusy] = useState(false)
+  const [purgeError, setPurgeError] = useState(null)
+  // Issue #27 review: the scope captured by the last dry-run; Confirm
+  // re-sends exactly this scope, never a window that changed in between.
+  const [purgeScope, setPurgeScope] = useState(null)
   const queryClient = useQueryClient()
 
   const limitsQuery = useQuery({
@@ -1200,16 +1322,35 @@ function CapacityPage(props) {
       return ctx.rest('/limits')
     },
   })
+  // Issue #27: an applied period window bounds the read via ?since/&until
+  // (only non-empty bounds are sent). The window rides in the query key so a
+  // re-apply refetches; the watermark is never moved by a read.
   const usageQuery = useQuery({
-    queryKey: USAGE_QUERY_KEY,
+    queryKey: USAGE_QUERY_KEY.concat(
+      usageWindow ? [usageWindow.since || '', usageWindow.until || ''] : []
+    ),
     queryFn: function () {
-      return ctx.rest('/usage')
+      const params = []
+      if (usageWindow && usageWindow.since) params.push('since=' + encodeURIComponent(usageWindow.since))
+      if (usageWindow && usageWindow.until) params.push('until=' + encodeURIComponent(usageWindow.until))
+      return ctx.rest('/usage' + (params.length ? '?' + params.join('&') : ''))
     },
     enabled: view === 'usage',
   })
   const saveMutation = useMutation({
     mutationFn: function (variables) {
       return ctx.rest('/limits', { method: 'PATCH', body: { key: variables.key, value: variables.value } })
+    },
+  })
+  // Issue #27: the purge write path — dry-run unless confirm is true; the
+  // body scopes to the applied period window when one is set.
+  const purgeMutation = useMutation({
+    mutationFn: function (variables) {
+      const body = {}
+      if (variables.since) body.since = variables.since
+      if (variables.until) body.until = variables.until
+      if (variables.confirm) body.confirm = true
+      return ctx.rest('/usage/purge', { method: 'POST', body: body })
     },
   })
 
@@ -1317,6 +1458,62 @@ function CapacityPage(props) {
     }
   }
 
+  // Issue #27 review: any period-window change invalidates a pending
+  // purge dry-run — its result (and the Confirm button) and its captured
+  // scope — so a stale scope, especially a full-history one, can never be
+  // committed by a second click.
+  const invalidatePurge = function () {
+    setPurgeResult(null)
+    setPurgeError(null)
+    setPurgeScope(null)
+  }
+
+  // Apply refetches with the bounded window; empty bounds clear it back to
+  // the watermark window. The query key carries the window, so setting it
+  // refetches /usage with ?since/&until.
+  const applyUsageWindow = function () {
+    const next = { since: usageFrom.trim(), until: usageTo.trim() }
+    setUsageWindow(next.since || next.until ? next : null)
+    invalidatePurge()
+  }
+
+  // Issue #27: purge is a mutation — dry-run first (the endpoint deletes
+  // nothing without confirm:true), then Confirm re-POSTs with confirm:true.
+  // The rendered counts are exactly what the endpoint returns.
+  const runPurge = function (confirm) {
+    setPurgeBusy(true)
+    setPurgeError(null)
+    // Issue #27 review: Confirm commits the exact scope of the last
+    // dry-run; a dry-run captures its scope so the second click can never
+    // widen it to a window that changed in between.
+    const scope = confirm && purgeScope ? purgeScope : {
+      since: (usageWindow && usageWindow.since) || '',
+      until: (usageWindow && usageWindow.until) || '',
+    }
+    purgeMutation.mutate(
+      {
+        since: scope.since,
+        until: scope.until,
+        confirm: confirm,
+      },
+      {
+        onSuccess: function (payload) {
+          setPurgeResult(payload)
+          if (!confirm) setPurgeScope({ since: scope.since, until: scope.until })
+          // A committed purge changed the data the report reads; refetch so
+          // the tab never shows pre-purge numbers as current.
+          if (confirm) usageQuery.refetch()
+        },
+        onError: function (error) {
+          setPurgeError(describeError(error, 'save'))
+        },
+        onSettled: function () {
+          setPurgeBusy(false)
+        },
+      },
+    )
+  }
+
   // One consolidated callout names every restart-gated saved value. Pool keys
   // are adapter-governed (restart_required null) and keep their distinction
   // on the pool card and settings rows instead.
@@ -1340,7 +1537,28 @@ function CapacityPage(props) {
       jsx('div', { children: jsx(ActionButton, { onClick: refresh, ariaLabel: t('retryLoad'), children: t('retry') }) }),
     ] })
   } else if (view === 'usage') {
-    body = jsx(UsageView, { t: t, query: usageQuery, onRetry: function () { usageQuery.refetch() } })
+    body = jsxs(Fragment, { children: [
+      jsx(UsagePeriodControls, {
+        t: t,
+        from: usageFrom,
+        to: usageTo,
+        busy: usageQuery.isFetching || purgeBusy,
+        // Issue #27 review: editing a bound invalidates any pending
+        // dry-run before Apply even lands the new window.
+        onFrom: function (value) { setUsageFrom(value); invalidatePurge() },
+        onTo: function (value) { setUsageTo(value); invalidatePurge() },
+        onApply: applyUsageWindow,
+      }),
+      jsx(UsagePurgePanel, {
+        t: t,
+        result: purgeResult,
+        error: purgeError,
+        busy: purgeBusy,
+        onDryRun: function () { runPurge(false) },
+        onConfirm: function () { runPurge(true) },
+      }),
+      jsx(UsageView, { t: t, query: usageQuery, onRetry: function () { usageQuery.refetch() }, window: usageWindow }),
+    ] })
   } else if (!data && !limitsQuery.isError) {
     // First load: hold the empty-state copy back — CapacityView would flash
     // "unavailable / enforcement unverified / no pools" for one frame before

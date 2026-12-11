@@ -13,9 +13,11 @@ loadable in minimal environments (and testable standalone).
 """
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import sqlite3
+import sys
 import time
 from datetime import datetime
 from pathlib import Path
@@ -79,29 +81,85 @@ def _clip(text: str) -> str:
 
 # --- /kanban-usage -----------------------------------------------------------
 
-def _parse_board(tokens: list[str]) -> tuple[str | None, bool, bool, bool, str | None]:
-    """Returns (board, want_json, want_full, want_reset, usage_error)."""
-    board, want_json, want_full, want_reset = None, False, False, False
+def _load_sibling(name: str, filename: str):
+    """Load a sibling plugin module by path, cached, so it works whether this
+    file is imported as a package member or standalone (the dashboard backend
+    uses the same path-load for local_usage)."""
+    key = "hermes_kanban_capacity_" + name
+    cached = sys.modules.get(key)
+    if cached is not None:
+        return cached
+    path = Path(__file__).resolve().parent / filename
+    spec = importlib.util.spec_from_file_location(key, path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError("plugin module unavailable: " + filename)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[key] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def _usage():
+    return _load_sibling("local_usage", "local_usage.py")
+
+
+def _purge():
+    return _load_sibling("purge", "purge.py")
+
+
+USAGE_HINT = "Usage: /kanban-usage [board] [--full | --reset | --json] [--since t] [--until t] | --purge [board] [--profile p] [--since t] [--until t] [--yes]"
+
+
+def _parse_args(tokens: list[str]) -> dict[str, Any]:
+    """Parse /kanban-usage arguments into a typed dict.
+
+    Query surface: ``[board] [--full|--reset|--json] [--since t] [--until t]``.
+    Purge surface: ``--purge [board] [--profile p] [--since t] [--until t] [--yes]``
+    (dry-run unless ``--yes``). Time bounds are epoch seconds or date strings,
+    parsed by the engine's ``parse_since``.
+    """
+    out: dict[str, Any] = {
+        "board": None, "profile": None, "want_json": False, "want_full": False,
+        "want_reset": False, "want_purge": False, "want_yes": False,
+        "since": None, "until": None, "error": None,
+    }
     i = 0
     while i < len(tokens):
         tok = tokens[i]
         if tok == "--json":
-            want_json = True
+            out["want_json"] = True
         elif tok == "--full":
-            want_full = True
+            out["want_full"] = True
         elif tok == "--reset":
-            want_reset = True
-        elif tok == "--board":
+            out["want_reset"] = True
+        elif tok == "--purge":
+            out["want_purge"] = True
+        elif tok == "--yes":
+            out["want_yes"] = True
+        elif tok in ("--board", "--profile", "--since", "--until"):
             if i + 1 >= len(tokens):
-                return None, False, False, False, "Usage: /kanban-usage [board] [--full | --reset | --json]"
-            board = tokens[i + 1]
+                out["error"] = USAGE_HINT
+                return out
+            value = tokens[i + 1]
+            if tok == "--board":
+                out["board"] = value
+            elif tok == "--profile":
+                out["profile"] = value
+            elif tok == "--since":
+                out["since"] = value
+            else:
+                out["until"] = value
             i += 1
-        elif not tok.startswith("-") and board is None:
-            board = tok
+        elif not tok.startswith("-") and out["board"] is None:
+            out["board"] = tok
         else:
-            return None, False, False, False, "Usage: /kanban-usage [board] [--full | --reset | --json]"
+            out["error"] = USAGE_HINT
+            return out
         i += 1
-    return board, want_json, want_full, want_reset, None
+    if not out["want_purge"] and (out["profile"] is not None or out["want_yes"]):
+        # --profile/--yes only mean something alongside --purge.
+        out["error"] = USAGE_HINT
+    return out
 
 
 def _baseline_file(home: Path) -> Path:
@@ -186,8 +244,11 @@ def _render_overview(data: dict, board: str | None,
     if stamp == "-" and type(data.get("generated_at")) is int:
         stamp = datetime.fromtimestamp(data["generated_at"]).strftime("%m-%d %H:%M")
     since = data.get("usage_since")
+    until = data.get("usage_until")
     period = ("since " + datetime.fromtimestamp(since).strftime("%m-%d %H:%M")
               if type(since) is int and since > 0 else "full history")
+    if type(until) is int and until > 0:
+        period += " until " + datetime.fromtimestamp(until).strftime("%m-%d %H:%M")
     scope = f"board {_label(board)}" if board else "all boards"
     read = overall.get("known_only_read_tokens")
     write = overall.get("known_only_output_tokens")
@@ -267,37 +328,96 @@ def handle_overview(args: str, *, summarise: Callable[..., dict[str, Any]],
     ``summarise(home, board, since, until)`` is ``local_usage.summarise`` —
     the same bounded read-only aggregation the tool uses. Any engine failure
     returns visible failure text; a report is never fabricated or zeroed.
-    The old subprocess deadline is gone with the subprocess: the in-process
-    read is bounded by the engine's own caps (boards, runs, payload size),
-    which is what the deadline was defending. ``bridge_providers`` is the
-    host-declared set of adapter-bridge provider names (plugin setting);
-    their model rows render as estimates, never as provider-measured counts.
+    ``--since``/``--until`` override the watermark window for a bounded query.
+    ``--purge`` switches to the write path (dry-run unless ``--yes``).
+    ``bridge_providers`` is the host-declared set of adapter-bridge provider
+    names (plugin setting); their model rows render as estimates.
     """
-    board, want_json, want_full, want_reset, usage = _parse_board(args.split())
-    if usage:
-        return "❌ " + usage
-    # Watermark: the active home (a profile-scoped gateway keeps its own
-    # watermark). Report: the shared aggregation root — a profile-scoped
-    # process still reads the parent home's boards, exactly as the tool does.
+    parsed = _parse_args(args.split())
+    if parsed["error"]:
+        return "❌ " + parsed["error"]
+    board = parsed["board"]
     home = hermes_home()
+
+    since_bound = until_bound = None
+    try:
+        if parsed["since"] is not None:
+            since_bound = _usage().parse_since(parsed["since"])
+        if parsed["until"] is not None:
+            until_bound = _usage().parse_since(parsed["until"])
+    except ValueError as exc:
+        return "❌ " + str(exc)[:160]
+
+    if parsed["want_purge"]:
+        try:
+            result = _purge().purge(
+                aggregation_home(), board, parsed["profile"],
+                since_bound, until_bound, commit=parsed["want_yes"],
+            )
+        except (ImportError, OSError, ValueError, RuntimeError, sqlite3.Error) as exc:
+            return "❌ kanban-usage purge failed: " + str(exc)[:300]
+        return _render_purge(result)
+
+    # Watermark: the active home (a profile-scoped gateway keeps its own
+    # watermark). Report: the shared aggregation root. An explicit --since
+    # overrides the watermark lower bound; --full ignores it; --reset moves it.
     since = None
-    if want_reset:
+    if parsed["want_reset"]:
         since = int(time.time())
         try:
             _save_baseline(home, since)
         except OSError as exc:
             return "❌ failed to save the aggregation watermark: " + str(exc)[:150]
-    elif not want_full:
+    elif not parsed["want_full"]:
         since = _load_baseline(home)
+    if since_bound is not None:
+        since = since_bound
+    elif until_bound is not None:
+        # An explicit upper bound with no lower bound reads full history capped
+        # at ``until``; never apply the watermark as a hidden lower bound that
+        # could exceed ``until`` and fail the window.
+        since = None
     try:
-        data = summarise(aggregation_home(), board, since, None)
+        data = summarise(aggregation_home(), board, since, until_bound)
     except (ImportError, OSError, ValueError, RuntimeError, sqlite3.Error) as exc:
         return "❌ kanban-usage read failed: " + str(exc)[:300]
-    if want_json:
+    if parsed["want_json"]:
         return _clip("```json\n" + json.dumps(data, ensure_ascii=False) + "\n```")
     note = ""
-    if want_reset:
+    if parsed["want_reset"]:
         note = ("🔄 Aggregation watermark reset just now ("
                 + datetime.now().strftime("%m-%d %H:%M")
                 + ") — runs accumulate from here on\n\n")
     return _clip(note + _render_overview(data, board, bridge_providers))
+
+
+def _render_purge(result: dict[str, Any]) -> str:
+    """Render a purge dry-run or commit result; counts are never fabricated."""
+    scope = result.get("scope") or {}
+    parts = []
+    if scope.get("board"):
+        parts.append("board " + _label(scope["board"]))
+    if scope.get("profile"):
+        parts.append("profile " + _label(scope["profile"]))
+    if scope.get("since") is not None:
+        parts.append("since " + datetime.fromtimestamp(scope["since"]).strftime("%m-%d %H:%M"))
+    if scope.get("until") is not None:
+        parts.append("until " + datetime.fromtimestamp(scope["until"]).strftime("%m-%d %H:%M"))
+    scope_text = ", ".join(parts) if parts else "all boards, all history"
+    verb = "purged" if result.get("commit") else "would purge"
+    lines = [
+        f"**🧹 Kanban usage purge — {verb}**",
+        f"scope: {scope_text}",
+        f"task runs: {result.get('task_runs', 0):,}",
+        f"sessions: {result.get('sessions', 0):,} "
+        f"(model-usage rows: {result.get('session_model_usage_rows', 0):,})",
+    ]
+    profiles = result.get("profiles") or []
+    if profiles:
+        lines.append("profiles: " + ", ".join(_label(p) for p in profiles))
+    errors = result.get("errors") or []
+    if errors:
+        lines += ["", "**⚠️ Errors:**"] + ["- " + _label(e) for e in errors]
+    if not result.get("commit"):
+        lines += ["", "Dry-run only — add `--yes` to commit the deletion."]
+    return _clip("\n".join(lines))
