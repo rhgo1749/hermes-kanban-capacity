@@ -209,18 +209,8 @@ class CommandPurgeTests(unittest.TestCase):
         watermark = self.home / "plugin-data" / "kanban-usage" / "usage-baseline.json"
         self.assertFalse(watermark.is_file())
 
-    def test_failed_full_purge_does_not_reset_watermark(self):
-        purge_mod = commands._purge()
-
-        def flaky(db, table, column, ids):
-            raise OSError("boom")
-
-        with mock.patch.object(commands, "hermes_home", return_value=self.home), \
-             mock.patch.object(purge_mod, "_delete_in", side_effect=flaky):
-            commands.handle_overview("--purge --yes", summarise=lambda *a: {})
-        watermark = self.home / "plugin-data" / "kanban-usage" / "usage-baseline.json"
-        self.assertFalse(watermark.is_file())
-
+        # 리셋 규칙(전체 스코프 + errors 없음)의 판정은 tests/test_watermark.py가 Pin한다 —
+        # 세 어댑터에 같은 조건식을 복사하지 않는다(예전엔 세 클래스가 각각 단정했다).
     def test_since_until_override_watermark_window(self):
         calls = []
 
@@ -228,8 +218,8 @@ class CommandPurgeTests(unittest.TestCase):
             calls.append((since, until))
             return {"overall": {}, "boards": {}}
 
-        with mock.patch.object(commands, "hermes_home", return_value=self.home), \
-             mock.patch.object(commands, "_load_baseline", return_value=999):
+        commands._watermark().store(self.home, 999)
+        with mock.patch.object(commands, "hermes_home", return_value=self.home):
             commands.handle_overview("--since 100 --until 150", summarise=summarise)
         self.assertEqual(calls, [(100, 150)])
 
@@ -240,8 +230,8 @@ class CommandPurgeTests(unittest.TestCase):
             calls.append((since, until))
             return {"overall": {}, "boards": {}}
 
-        with mock.patch.object(commands, "hermes_home", return_value=self.home), \
-             mock.patch.object(commands, "_load_baseline", return_value=999):
+        commands._watermark().store(self.home, 999)
+        with mock.patch.object(commands, "hermes_home", return_value=self.home):
             commands.handle_overview("--until 150", summarise=summarise)
         self.assertEqual(calls, [(None, 150)])
 
@@ -296,17 +286,8 @@ class ToolPurgeTests(unittest.TestCase):
         watermark = self.home / "plugin-data" / "kanban-usage" / "usage-baseline.json"
         self.assertTrue(watermark.is_file())
 
-    def test_failed_full_purge_does_not_reset_watermark(self):
-        purge_mod = self.plugin._purge()
-
-        def flaky(db, table, column, ids):
-            raise OSError("boom")
-
-        with mock.patch.object(purge_mod, "_delete_in", side_effect=flaky):
-            json.loads(self.plugin._purge_summary({"confirm": True}))
-        watermark = self.home / "plugin-data" / "kanban-usage" / "usage-baseline.json"
-        self.assertFalse(watermark.is_file())
-
+        # 리셋 규칙(전체 스코프 + errors 없음)의 판정은 tests/test_watermark.py가 Pin한다 —
+        # 세 어댑터에 같은 조건식을 복사하지 않는다(예전엔 세 클래스가 각각 단정했다).
     def test_purge_tool_rejects_bad_args(self):
         with self.assertRaises(ValueError):
             self.plugin._purge_summary({"board": "../evil"})
@@ -422,18 +403,8 @@ class BackendPurgeTests(unittest.TestCase):
         body = self.client.get("/api/plugins/hermes-kanban-capacity/usage/scopes").json()
         self.assertEqual(sorted(body["profiles"]), ["p1", "p2"])
 
-    def test_failed_full_purge_does_not_reset_watermark(self):
-        prefix = "/api/plugins/hermes-kanban-capacity"
-        purge_mod = self.api._load_purge()
-
-        def flaky(db, table, column, ids):
-            raise OSError("boom")
-
-        with mock.patch.object(purge_mod, "_delete_in", side_effect=flaky):
-            self.client.post(prefix + "/usage/purge", json={"confirm": True})
-        watermark = self.home / "plugin-data" / "kanban-usage" / "usage-baseline.json"
-        self.assertFalse(watermark.is_file())
-
+        # 리셋 규칙(전체 스코프 + errors 없음)의 판정은 tests/test_watermark.py가 Pin한다 —
+        # 세 어댑터에 같은 조건식을 복사하지 않는다(예전엔 세 클래스가 각각 단정했다).
     def test_usage_endpoint_honors_period_params(self):
         prefix = "/api/plugins/hermes-kanban-capacity"
         body = self.client.get(prefix + "/usage?since=130&until=150").json()

@@ -172,8 +172,9 @@ class OverviewFormatTests(unittest.TestCase):
             calls.append((board, since, until))
             return data
 
-        with patch.object(m, "_load_baseline", return_value=123), \
-             patch.object(m, "_save_baseline") as save:
+        wm = m._watermark()
+        with patch.object(wm, "read", return_value={"since": 123, "set_at": None}), \
+             patch.object(wm, "store") as save:
             reply = m.handle_overview("active --json", summarise=summarise)
         self.assertEqual(json.loads(reply.removeprefix("```json\n").removesuffix("\n```")), data)
         self.assertEqual(calls, [("active", 123, None)])
@@ -183,8 +184,9 @@ class OverviewFormatTests(unittest.TestCase):
         def failing(home, board, since, until):
             raise ValueError("reader refused")
 
-        with patch.object(m, "_load_baseline") as load, \
-             patch.object(m, "_save_baseline") as save:
+        wm = m._watermark()
+        with patch.object(wm, "read") as load, \
+             patch.object(wm, "store") as save:
             self.assertEqual(
                 m.handle_overview("--full", summarise=failing),
                 "❌ kanban-usage read failed: reader refused",

@@ -885,36 +885,24 @@ def _aggregation_home(home: Path) -> Path:
     return home
 
 
-def _watermark(home: Path) -> dict[str, Any]:
-    # Same storage key the /kanban-usage slash command reads and writes
-    # (named after the retired pre-merge plugin ID; the literal is data
-    # identity, not a stale name). A missing or corrupt file yields a
-    # full-history read, never a silent partial guess.
-    path = home / "plugin-data" / "kanban-usage" / "usage-baseline.json"
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {"since": None, "set_at": None}
-    if not isinstance(data, dict):
-        return {"since": None, "set_at": None}
-    since = data.get("since")
-    set_at = data.get("set_at")
-    return {
-        "since": since if isinstance(since, int) and not isinstance(since, bool) and since > 0 else None,
-        "set_at": set_at if isinstance(set_at, str) else None,
-    }
+#: 집계 워터마크의 단일 소유자 — 읽기/저장/리셋 판정은 전부 watermark.py가 owns한다.
+#: 대시보드 라우터는 그 표면을 통과만 한다: 경로 리터럴·검증 규율·전체-퍼지 리셋 규칙의
+#: 두 번째 사본이 사라진다(키 규칙은 형제 모듈 관례와 동일해 캐시가 공유된다).
+_WATERMARK_FILE = Path(__file__).resolve().parent.parent / "watermark.py"
+_WATERMARK_MODULE = "hermes_kanban_capacity_watermark"
 
 
-def _save_watermark(home: Path, since: int) -> None:
-    """Write the aggregation watermark (same file/path the slash command uses).
-
-    Only a FULL purge commits this — a partial purge must not move the global
-    window and hide surviving boards/profiles.
-    """
-    path = home / "plugin-data" / "kanban-usage" / "usage-baseline.json"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    payload = {"since": since, "set_at": datetime.now().isoformat(timespec="seconds")}
-    path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+def _load_watermark():
+    cached = sys.modules.get(_WATERMARK_MODULE)
+    if cached is not None:
+        return cached
+    spec = importlib.util.spec_from_file_location(_WATERMARK_MODULE, _WATERMARK_FILE)
+    if spec is None or spec.loader is None:
+        raise RuntimeError("watermark module unavailable")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[_WATERMARK_MODULE] = module
+    spec.loader.exec_module(module)
+    return module
 
 
 def _bridge_providers(cfg: Mapping[str, Any]) -> list[str]:
@@ -948,7 +936,7 @@ def get_usage(
     usage_profile: Optional[str] = None,
 ) -> dict[str, Any]:
     home = _dashboard_home()
-    watermark = _watermark(home)
+    watermark = _load_watermark().read(home)
     bridge = _bridge_providers(_runtime_config())
     try:
         usage = _load_usage()
@@ -1024,14 +1012,11 @@ def post_usage_purge(request: Request, payload: Any = Body(...)) -> dict[str, An
         raise HTTPException(
             status_code=500, detail=f"purge failed: {type(exc).__name__}: {exc}"[:300]
         ) from exc
-    # A FULL purge (empty scope) commits a re-aggregate-from-now intent: move the
-    # watermark. A partial purge preserves it so surviving boards stay visible.
-    # A failed commit (errors) must NOT reset it — surviving task_runs would fall
-    # below the new lower bound and vanish from the report.
-    if confirm and board is None and profile is None and since is None and until is None \
-            and not result.get("errors"):
+    # 리셋 규칙은 watermark.should_reset이 한 곳에서 판정한다(조건식 복제 제거).
+    if confirm and _load_watermark().should_reset(
+        {"board": board, "profile": profile, "since": since, "until": until}, result):
         try:
-            _save_watermark(home, int(time.time()))
+            _load_watermark().store(home, int(time.time()))
         except OSError:
             pass
     return result
