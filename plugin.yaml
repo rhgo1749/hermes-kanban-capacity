@@ -22,6 +22,7 @@ kind: backend
 # there is no second deployment copy and no subprocess indirection.
 provides_tools:
   - kanban_usage_summary
+  - kanban_usage_purge
 config_schema:
   bridge_providers:
     type: list
