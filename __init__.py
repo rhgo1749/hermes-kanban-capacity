@@ -11,6 +11,9 @@ former `kanban-usage` plugin by maintainer decision):
   with the handler's string directly; renamed from ``/overview`` by explicit
   maintainer decision 2026-11-29);
 * the ``kanban_usage_summary`` conversational tool;
+* the ``kanban_usage_purge`` conversational tool — a preview-only deletion
+  planner: it counts what a scoped delete would remove and never deletes (a
+  tool argument is not user approval; commits live in the command/dashboard);
 * the ``usage-report`` skill contract.
 
 ``admission.py`` ships alongside as the pure pool-membership/usage semantics
@@ -28,7 +31,6 @@ from __future__ import annotations
 
 import json
 import sqlite3
-import time
 from pathlib import Path
 from typing import Any
 
@@ -107,15 +109,37 @@ def _usage_summary(args: dict[str, Any]) -> str:
 
 
 def _purge_summary(args: dict[str, Any]) -> str:
-    """Write-path usage purge: dry-run unless ``confirm`` is true.
+    """Preview-only usage purge planner — this tool never deletes anything.
 
-    Deletes kanban ``task_runs`` rows for an explicit scope (board/profile/time);
-    session rows are never touched. A FULL purge (empty scope) with ``confirm``
-    also moves the aggregation watermark to now, matching the slash command.
-    Returns the purge result as JSON.
+    Returns what a scoped deletion of kanban ``task_runs`` rows would remove
+    (board/profile/time scope); session rows are never in scope anywhere. A
+    tool argument is not user approval (upstream review, hermes-agent#168633):
+    ``confirm`` never commits — an explicit truthy value is rejected with
+    guidance instead of a silent preview — and the aggregation watermark is
+    never moved from this tool. Deletion belongs to the user-driven paths
+    only: ``/kanban-usage --purge <scope> --yes`` or the dashboard Usage tab
+    purge controls, which keep their own confirm-gated commits and full-purge
+    watermark reset. Returns the plan (or the rejection) as JSON.
     """
     if not isinstance(args, dict) or set(args) - {"board", "profile", "since", "until", "confirm"}:
         raise ValueError("unsupported purge arguments")
+    confirm = args.get("confirm")
+    if confirm is not None and confirm is not False:
+        # Refuse the commit attempt outright — no database connection, no scan,
+        # no watermark write. Echo the requested scope so the caller sees what
+        # was asked for next to where deletion actually lives.
+        return json.dumps({
+            "schema_id": _purge().SCHEMA_ID,
+            "commit": False,
+            "scope": {"board": args.get("board"), "profile": args.get("profile"),
+                      "since": args.get("since"), "until": args.get("until")},
+            "boards": [],
+            "task_runs": 0,
+            "profiles": [],
+            "errors": ["confirm is not user approval: kanban_usage_purge is preview-only and never deletes"],
+            "guidance": ("Dry-run preview: call again with confirm omitted. Deletion is user-driven only — "
+                         "/kanban-usage --purge <scope> --yes, or the dashboard Usage tab purge controls."),
+        }, ensure_ascii=False, separators=(",", ":"))
     usage = _usage()
     board = args.get("board")
     if board is not None and (not isinstance(board, str) or not usage.BOARD_RE.fullmatch(board)):
@@ -130,17 +154,11 @@ def _purge_summary(args: dict[str, Any]) -> str:
             raise ValueError("time bounds must be epoch or date strings")
         bounds.append(usage.parse_since(value) if value is not None else None)
     since, until = bounds
-    confirm = args.get("confirm") is True
+    # Always dry-run: ``commit`` is unreachable from the tool path — deletion
+    # is reserved for the user-driven command and dashboard surfaces.
     result = _purge().purge(
-        commands.aggregation_home(), board, profile, since, until, commit=confirm
+        commands.aggregation_home(), board, profile, since, until, commit=False
     )
-    # 리셋 규칙은 watermark.should_reset이 한 곳에서 판정한다(조건식 복제 제거).
-    if confirm and commands._watermark().should_reset(
-        {"board": board, "profile": profile, "since": since, "until": until}, result):
-        try:
-            commands._watermark().store(commands.hermes_home(), int(time.time()))
-        except OSError:
-            pass
     return json.dumps(result, ensure_ascii=False, separators=(",", ":"))
 
 
@@ -183,10 +201,14 @@ def register(ctx: Any) -> None:
 
     purge_name = "kanban_usage_purge"
     purge_description = (
-        "Delete Kanban worker usage run history (task_runs) for an explicit scope "
-        "(board/profile/time). Dry-run by default; confirm:true commits. Session rows "
-        "are never touched. A full purge (no scope) with confirm also resets the "
-        "aggregation watermark to now."
+        "Preview-only planner for a scoped deletion of Kanban worker usage run "
+        "history (task_runs): returns what the deletion would remove for an "
+        "explicit board/profile/time scope and deletes nothing. A tool argument "
+        "is never user approval — confirm does not commit (an explicit truthy "
+        "confirm is rejected with guidance), and the aggregation watermark is "
+        "never moved from this tool. Deletion is user-driven only: "
+        "/kanban-usage --purge <scope> --yes or the dashboard Usage tab purge "
+        "controls. Session rows are never touched."
     )
     ctx.register_tool(
         name=purge_name,
@@ -203,7 +225,7 @@ def register(ctx: Any) -> None:
                     "profile": {"type": "string", "description": "Optional exact profile name."},
                     "since": {"type": "string", "description": "Optional inclusive lower time bound (epoch seconds, YYYY-MM-DD, or datetime-local)."},
                     "until": {"type": "string", "description": "Optional inclusive upper time bound (epoch seconds, YYYY-MM-DD, or datetime-local)."},
-                    "confirm": {"type": "boolean", "description": "true commits the deletion; omitted or false is a dry-run that returns counts only."},
+                    "confirm": {"type": "boolean", "description": "Never commits — this tool is preview-only. A truthy value (e.g. true) is rejected with a guidance message because a tool argument is not user approval; omit it or pass false to receive the dry-run counts."},
                 },
                 "additionalProperties": False,
             },
