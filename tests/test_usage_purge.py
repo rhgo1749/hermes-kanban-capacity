@@ -4,9 +4,11 @@ The purge deletes kanban ``task_runs`` only — session rows are never touched (
 Core delete guard protects sessions that carry gateway runtime ledger rows).
 Covers the purge module (dry-run, full/scoped/time-range deletes, sessions left
 alone), the /kanban-usage command wiring (--since/--until window, --purge
-dry-run/commit, full-purge watermark reset), the kanban_usage_purge tool, and
-the dashboard backend (GET /usage period params + /usage/scopes,
-POST /usage/purge). Only fastapi is required; hermes_cli is monkeypatched.
+dry-run/commit, full-purge watermark reset), the kanban_usage_purge tool
+(preview-only: counts without deleting; a truthy confirm is rejected because a
+tool argument is not user approval — hermes-agent#168633), and the dashboard
+backend (GET /usage period params + /usage/scopes, POST /usage/purge). Only
+fastapi is required; hermes_cli is monkeypatched.
 """
 from __future__ import annotations
 
@@ -271,23 +273,39 @@ class ToolPurgeTests(unittest.TestCase):
         self._patch.stop()
         self._tmp.cleanup()
 
-    def test_purge_tool_dry_run_then_commit(self):
-        handler = self.plugin._purge_summary
-        dry = json.loads(handler({"board": "b1"}))
+    def test_purge_tool_preview_counts_without_deleting(self):
+        dry = json.loads(self.plugin._purge_summary({"board": "b1"}))
         self.assertFalse(dry["commit"])
         self.assertGreater(dry["task_runs"], 0)
         self.assertNotIn("sessions", dry)
-        done = json.loads(handler({"board": "b1", "confirm": True}))
-        self.assertTrue(done["commit"])
-        self.assertEqual(_count(self.home / "kanban" / "boards" / "b1" / "kanban.db", "task_runs"), 0)
+        # The preview leaves every row in place — the tool path never commits.
+        self.assertEqual(_count(self.home / "kanban" / "boards" / "b1" / "kanban.db", "task_runs"), 4)
 
-    def test_purge_tool_full_resets_watermark(self):
-        json.loads(self.plugin._purge_summary({"confirm": True}))
-        watermark = self.home / "plugin-data" / "kanban-usage" / "usage-baseline.json"
-        self.assertTrue(watermark.is_file())
+    def test_confirm_true_alone_cannot_delete_history_or_move_watermark(self):
+        # hermes-agent#168633 review contract: a tool argument is not user
+        # approval. confirm:true alone must be rejected and preserve both the
+        # task_runs rows and the watermark — no commit, no reset, ever.
+        commands._watermark().store(self.home, 999)
+        reply = json.loads(self.plugin._purge_summary({"confirm": True}))
+        self.assertFalse(reply["commit"])
+        self.assertEqual(reply["task_runs"], 0)
+        self.assertTrue(reply["errors"])
+        self.assertIn("preview-only", reply["errors"][0])
+        self.assertIn("--yes", reply["guidance"])
+        self.assertEqual(_count(self.home / "kanban" / "boards" / "b1" / "kanban.db", "task_runs"), 4)
+        self.assertEqual(commands._watermark().read(self.home)["since"], 999)
 
-        # 리셋 규칙(전체 스코프 + errors 없음)의 판정은 tests/test_watermark.py가 Pin한다 —
-        # 세 어댑터에 같은 조건식을 복사하지 않는다(예전엔 세 클래스가 각각 단정했다).
+    def test_scoped_and_non_boolean_confirm_are_rejected_too(self):
+        # Strict discipline mirrors the repo's type-is-int guards: only an
+        # exact False or an omitted confirm means "no approval attempted".
+        scoped = json.loads(self.plugin._purge_summary({"board": "b1", "confirm": True}))
+        self.assertFalse(scoped["commit"])
+        self.assertTrue(scoped["errors"])
+        stringy = json.loads(self.plugin._purge_summary({"confirm": "true"}))
+        self.assertFalse(stringy["commit"])
+        self.assertTrue(stringy["errors"])
+        self.assertEqual(_count(self.home / "kanban" / "boards" / "b1" / "kanban.db", "task_runs"), 4)
+
     def test_purge_tool_rejects_bad_args(self):
         with self.assertRaises(ValueError):
             self.plugin._purge_summary({"board": "../evil"})

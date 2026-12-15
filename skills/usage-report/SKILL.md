@@ -26,6 +26,18 @@ watermarked report for humans via the plugin's own read-only `GET /usage`
 endpoint; it is not a lookup path for this skill — keep using
 `kanban_usage_summary`, and never call the dashboard API as a fallback.
 
+## Purge preview tool (preview-only)
+
+The companion `kanban_usage_purge` tool plans a scoped deletion of kanban
+`task_runs` usage history: it returns the counts a deletion would remove for an
+explicit board/profile/time scope and **never deletes anything**. A tool
+argument is not user approval — passing `confirm: true` is rejected with
+guidance, and no agent-callable surface moves the aggregation watermark.
+Deletion happens only when the user runs `/kanban-usage --purge <scope> --yes`
+or uses the dashboard Usage tab purge controls. When a deletion is requested,
+relay those user-driven paths; never widen a preview into a committed delete
+through tool arguments, shell, SQLite, or the dashboard API.
+
 ## Report semantics
 
 Use `kanban_usage_summary` for overall or board-scoped worker token usage. Always pass `read_only: true`; the schema and handler reject a missing/false value. Pass only the supported optional `board`, `since`, and `until` arguments in addition; time bounds are inclusive epoch-second or `YYYY-MM-DD` strings. Do not use shell, Docker, SQLite, filesystem, or other tools as a fallback. If the report tool is unavailable or returns an unavailable report, say so.
