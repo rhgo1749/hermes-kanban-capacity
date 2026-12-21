@@ -242,6 +242,46 @@ def test_usage_query_carries_board_and_profile_scope():
     )
 
 
+def test_usage_period_preset_controls():
+    # Issue #37 (desktop half): the preset select sits immediately left of
+    # Apply, offers exactly 1/7/30 days plus Custom, and a preset syncs the
+    # drafts and sets the window (the query key refetches). Manual Apply
+    # falls back to 'custom'. Runtime behaviour is pinned by the jsdom suite
+    # for the legacy half; this pins the mirrored desktop wiring.
+    text = _text()
+    presets = _match_group(
+        r"const USAGE_PERIOD_PRESETS = \[(.*?)\n\]", text, "the preset array", re.S)
+    assert re.findall(r"value: '([^']+)'", presets) == ["1", "7", "30", "custom"]
+    assert re.findall(r"days: (\d+)", presets) == ["1", "7", "30"]
+    rolling = _match_group(
+        r"function rollingPeriodWindow\(days\) \{(.*?)\n\}", text, "rollingPeriodWindow", re.S)
+    assert "days * 24 * 60 * 60 * 1000" in rolling, "presets are rolling windows ending now"
+    controls = _match_group(
+        r"function UsagePeriodControls\(props\) \{(.*?)\n\}\n", text, "UsagePeriodControls", re.S)
+    assert "id: 'hkc-desktop-usage-preset'" in controls
+    assert controls.index("hkc-desktop-usage-preset") < controls.index("usagePeriodApply"), (
+        "the preset select renders immediately left of the Apply button"
+    )
+    assert "'flex flex-wrap items-end gap-2'" in controls, "the toolbar wraps on narrow panels"
+    assert "max-w-full" in controls, "the preset select cannot overflow its wrapping toolbar"
+    assert "preset: usagePreset" in text and "onPreset: chooseUsagePreset" in text
+    choose = _match_group(
+        r"const chooseUsagePreset = function \(value\) \{(.*?)\n  \}", text, "chooseUsagePreset", re.S)
+    assert "rollingPeriodWindow(preset.days)" in choose
+    assert "setUsageFrom(window.since)" in choose and "setUsageTo(window.until)" in choose
+    assert "applyUsageWindowValues(window, value)" in choose, (
+        "a preset sets the window immediately — the query key refetches /usage"
+    )
+    apply_values = _match_group(
+        r"const applyUsageWindowValues = function \(next, preset\) \{(.*?)\n  \}",
+        text, "applyUsageWindowValues", re.S)
+    assert "setUsagePreset(preset)" in apply_values
+    apply_fn = _match_group(
+        r"const applyUsageWindow = function \(\) \{(.*?)\n  \}", text, "applyUsageWindow", re.S)
+    assert "'custom'" in apply_fn, "manual Apply falls back to Custom"
+    assert "const [usagePreset, setUsagePreset] = useState('custom')" in text
+
+
 def test_usage_table_stacks_on_narrow_screens():
     # 모바일 스택: 사용 테이블도 프로필 행과 같은 패턴 — 899px 이하에서 헤드
     # 행을 숨기고 셀 라벨(hkc-usage-cell-label)을 인라인 표시한다. 라벨은

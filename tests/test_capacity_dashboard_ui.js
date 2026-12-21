@@ -1172,6 +1172,82 @@ async function runTests() {
     console.log('Issue #27 stale-dry-run invalidation passed.');
   }
 
+  // Issue #37 — period preset select immediately left of Apply: a rolling
+  // preset syncs From/To and queries immediately; a manual edit followed by
+  // Apply falls back to Custom; the toolbar row wraps instead of overflowing.
+  {
+    const usageUrls = [];
+    const mounted = await mount({
+      hostLocale: 'en-US',
+      fetchJSON: async (url) => {
+        if (url.endsWith('/usage/scopes')) {
+          return { boards: [], profiles: [] };
+        }
+        if (url.indexOf('/usage') >= 0) {
+          usageUrls.push(url);
+          return minimalUsagePayload();
+        }
+        return makePayload();
+      },
+    });
+    await openTab('Usage');
+    const fromInput = document.getElementById('hkc-usage-from');
+    const toInput = document.getElementById('hkc-usage-to');
+    const presetSelect = document.getElementById('hkc-usage-preset');
+    assert(presetSelect, 'period preset select renders');
+    assert.deepStrictEqual(
+      [...presetSelect.options].map((option) => option.value),
+      ['1', '7', '30', 'custom'],
+      'preset options are exactly the three rolling windows plus Custom');
+    assert.deepStrictEqual(
+      [...presetSelect.options].map((option) => option.textContent),
+      ['Last 1 day', 'Last 7 days', 'Last 30 days', 'Custom']);
+    assert.strictEqual(presetSelect.value, 'custom', 'empty bounds start on Custom');
+    const applyButton = buttonByText('Apply window');
+    assert(applyButton && applyButton.previousElementSibling
+      && applyButton.previousElementSibling.querySelector('#hkc-usage-preset'),
+      'the preset select sits immediately left of the Apply button');
+    assert(/\.hkc-usage-period-fields\s*\{[^}]*flex-wrap:\s*wrap/.test(cssCode),
+      'the period toolbar wraps on narrow viewports instead of overflowing');
+    const assertPresetQuery = async (value, days) => {
+      await act(async () => {
+        presetSelect.value = value;
+        presetSelect.dispatchEvent(new window.Event('change', { bubbles: true }));
+      });
+      assert.strictEqual(presetSelect.value, value, 'preset stays selected after choosing ' + value);
+      assert(fromInput.value && toInput.value, 'preset ' + value + ' syncs both bounds');
+      const span = new Date(toInput.value) - new Date(fromInput.value);
+      assert(Math.abs(span - days * 24 * 60 * 60 * 1000) <= 120000,
+        'preset ' + value + ' spans ' + days + ' days: ' + fromInput.value + ' -> ' + toInput.value);
+      const last = usageUrls[usageUrls.length - 1];
+      assert(last.indexOf('since=' + encodeURIComponent(fromInput.value)) >= 0
+        && last.indexOf('until=' + encodeURIComponent(toInput.value)) >= 0,
+        'preset ' + value + ' queries immediately with the synced bounds: ' + last);
+    };
+    await assertPresetQuery('7', 7);
+    await assertPresetQuery('30', 30);
+    await assertPresetQuery('1', 1);
+    // Choosing Custom marks the select only — no query until the user Applies.
+    const urlsBeforeCustom = usageUrls.length;
+    await act(async () => {
+      presetSelect.value = 'custom';
+      presetSelect.dispatchEvent(new window.Event('change', { bubbles: true }));
+    });
+    assert.strictEqual(presetSelect.value, 'custom');
+    assert.strictEqual(usageUrls.length, urlsBeforeCustom, 'Custom selection alone does not query');
+    // Hand-editing the bounds then Applying drops the stale preset.
+    await act(async () => setInputValue(fromInput, '2026-11-28T09:00'));
+    await act(async () => setInputValue(toInput, '2026-12-01T18:30'));
+    await act(async () => buttonByText('Apply window').dispatchEvent(new window.MouseEvent('click', { bubbles: true })));
+    assert.strictEqual(presetSelect.value, 'custom',
+      'manual Apply falls back to Custom instead of keeping the last preset');
+    const manual = usageUrls[usageUrls.length - 1];
+    assert(manual.indexOf('since=2026-11-28T09%3A00') >= 0 && manual.indexOf('until=2026-12-01T18%3A30') >= 0,
+      'manual Apply still sends the hand-edited bounds: ' + manual);
+    await unmount(mounted.root);
+    console.log('Issue #37 period preset select passed.');
+  }
+
   // Issue #5 review regressions: scoped tab specificity, tab-aware header
   // refresh with a stale-data banner, per-key input floors, compact profile
   // stacking, semantic chip tones, pool tag dedup, usage numeric headers,
