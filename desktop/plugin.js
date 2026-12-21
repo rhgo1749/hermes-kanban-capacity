@@ -225,6 +225,11 @@ const LOCALES = {
     usagePeriodFrom: "From",
     usagePeriodTo: "To",
     usagePeriodApply: "Apply window",
+    usagePeriodPreset: "Period",
+    usagePeriodLast1Day: "Last 1 day",
+    usagePeriodLast7Days: "Last 7 days",
+    usagePeriodLast30Days: "Last 30 days",
+    usagePeriodCustom: "Custom",
     usageScopeBoard: "Board",
     usageScopeProfile: "Profile",
     usageScopeAll: "All",
@@ -356,6 +361,11 @@ const LOCALES = {
     usagePeriodFrom: "시작",
     usagePeriodTo: "끝",
     usagePeriodApply: "기간 적용",
+    usagePeriodPreset: "기간",
+    usagePeriodLast1Day: "최근 1일",
+    usagePeriodLast7Days: "최근 7일",
+    usagePeriodLast30Days: "최근 30일",
+    usagePeriodCustom: "직접 입력",
     usageScopeBoard: "보드",
     usageScopeProfile: "프로필",
     usageScopeAll: "전체",
@@ -487,6 +497,11 @@ const LOCALES = {
     usagePeriodFrom: "起始",
     usagePeriodTo: "截止",
     usagePeriodApply: "应用窗口",
+    usagePeriodPreset: "周期",
+    usagePeriodLast1Day: "最近 1 天",
+    usagePeriodLast7Days: "最近 7 天",
+    usagePeriodLast30Days: "最近 30 天",
+    usagePeriodCustom: "自定义",
     usageScopeBoard: "看板",
     usageScopeProfile: "配置档",
     usageScopeAll: "全部",
@@ -618,6 +633,11 @@ const LOCALES = {
     usagePeriodFrom: "開始",
     usagePeriodTo: "終了",
     usagePeriodApply: "期間を適用",
+    usagePeriodPreset: "期間",
+    usagePeriodLast1Day: "過去 1 日",
+    usagePeriodLast7Days: "過去 7 日",
+    usagePeriodLast30Days: "過去 30 日",
+    usagePeriodCustom: "手動入力",
     usageScopeBoard: "ボード",
     usageScopeProfile: "プロファイル",
     usageScopeAll: "すべて",
@@ -1103,9 +1123,32 @@ function entriesOf(source) {
 // invalid bounds simply drop out of the query. Apply refetches /usage with
 // only the non-empty bounds. The watermark window label still renders when
 // no explicit window is applied.
+// Issue #37: rolling period presets. The window ends now and starts
+// `days` earlier, formatted as the datetime-local values the From/To
+// inputs already speak (local time, seconds truncated by the input).
+function formatDateTimeLocalValue(date) {
+  const pad = function (part) { return String(part).padStart(2, '0') }
+  return date.getFullYear() + '-' + pad(date.getMonth() + 1) + '-' + pad(date.getDate())
+    + 'T' + pad(date.getHours()) + ':' + pad(date.getMinutes())
+}
+
+function rollingPeriodWindow(days) {
+  const until = new Date()
+  const since = new Date(until.getTime() - days * 24 * 60 * 60 * 1000)
+  return { since: formatDateTimeLocalValue(since), until: formatDateTimeLocalValue(until) }
+}
+
+const USAGE_PERIOD_PRESETS = [
+  { value: '1', days: 1, labelKey: 'usagePeriodLast1Day' },
+  { value: '7', days: 7, labelKey: 'usagePeriodLast7Days' },
+  { value: '30', days: 30, labelKey: 'usagePeriodLast30Days' },
+  { value: 'custom', labelKey: 'usagePeriodCustom' },
+]
+
 function UsagePeriodControls(props) {
   const { t } = props
   const inputClass = 'min-w-0 rounded-[2.5px] border border-(--ui-border) bg-transparent px-2 py-1 text-[0.8125rem] outline-hidden focus-visible:border-ring'
+  const selectClass = 'max-w-full min-w-0 rounded-[2.5px] border border-(--ui-border) bg-transparent px-2 py-1 text-[0.8125rem] outline-hidden focus-visible:border-ring'
   return jsxs('div', { className: 'flex flex-wrap items-end gap-2', children: [
     jsxs('label', { className: 'flex items-center gap-1.5 text-[0.8125rem] font-medium', htmlFor: 'hkc-desktop-usage-from', children: [
       jsx('span', { children: t('usagePeriodFrom') }),
@@ -1129,6 +1172,20 @@ function UsagePeriodControls(props) {
         disabled: props.busy,
         className: inputClass,
         onChange: function (event) { props.onTo(event.target.value) },
+      }),
+    ] }),
+    jsxs('label', { className: 'flex min-w-0 items-center gap-1.5 text-[0.8125rem] font-medium', htmlFor: 'hkc-desktop-usage-preset', children: [
+      jsx('span', { children: t('usagePeriodPreset') }),
+      jsx('select', {
+        id: 'hkc-desktop-usage-preset',
+        value: props.preset,
+        'aria-label': t('usagePeriodPreset'),
+        disabled: props.busy,
+        className: selectClass,
+        onChange: function (event) { props.onPreset(event.target.value) },
+        children: USAGE_PERIOD_PRESETS.map(function (preset) {
+          return jsx('option', { value: preset.value, key: preset.value, children: t(preset.labelKey) })
+        }),
       }),
     ] }),
     jsx(ActionButton, { disabled: props.busy, onClick: props.onApply, children: t('usagePeriodApply') }),
@@ -1464,6 +1521,9 @@ function CapacityPage(props) {
   // dropdown selections, and the purge control's result/busy/error state.
   const [usageFrom, setUsageFrom] = useState('')
   const [usageTo, setUsageTo] = useState('')
+  // Issue #37: the preset behind the current From/To drafts; 'custom'
+  // until a preset is chosen or a manual window is applied.
+  const [usagePreset, setUsagePreset] = useState('custom')
   const [usageWindow, setUsageWindow] = useState(null)
   const [usageBoard, setUsageBoard] = useState('')
   const [usageProfile, setUsageProfile] = useState('')
@@ -1666,10 +1726,31 @@ function CapacityPage(props) {
   // Apply refetches with the bounded window; empty bounds clear it back to
   // the watermark window. The query key carries the window, so setting it
   // refetches /usage with ?since/&until.
-  const applyUsageWindow = function () {
-    const next = { since: usageFrom.trim(), until: usageTo.trim() }
+  const applyUsageWindowValues = function (next, preset) {
     setUsageWindow(next.since || next.until ? next : null)
+    setUsagePreset(preset)
     invalidatePurge()
+  }
+  // A manual Apply always falls back to 'custom' so a stale preset never
+  // stays selected beside hand-edited bounds (Issue #37).
+  const applyUsageWindow = function () {
+    applyUsageWindowValues({ since: usageFrom.trim(), until: usageTo.trim() }, 'custom')
+  }
+  // Issue #37: a preset syncs the From/To drafts and setting the window
+  // refetches /usage through the query key; 'custom' only marks the select.
+  const chooseUsagePreset = function (value) {
+    if (value === 'custom') {
+      setUsagePreset('custom')
+      return
+    }
+    const preset = USAGE_PERIOD_PRESETS.filter(function (entry) {
+      return entry.value === value
+    })[0]
+    if (!preset || !preset.days) return
+    const window = rollingPeriodWindow(preset.days)
+    setUsageFrom(window.since)
+    setUsageTo(window.until)
+    applyUsageWindowValues(window, value)
   }
 
   // Issue #27: purge is a mutation — dry-run first (the endpoint deletes
@@ -1747,11 +1828,13 @@ function CapacityPage(props) {
         t: t,
         from: usageFrom,
         to: usageTo,
+        preset: usagePreset,
         busy: usageQuery.isFetching || purgeBusy,
         // Issue #27 review: editing a bound invalidates any pending
         // dry-run before Apply even lands the new window.
         onFrom: function (value) { setUsageFrom(value); invalidatePurge() },
         onTo: function (value) { setUsageTo(value); invalidatePurge() },
+        onPreset: chooseUsagePreset,
         onApply: applyUsageWindow,
       }),
       jsx(UsagePurgePanel, {
