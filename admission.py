@@ -201,7 +201,7 @@ def _classify_profile(profile: str, bridge_providers: frozenset[str]) -> str:
         if not isinstance(model_cfg, Mapping):
             return "unknown"
         provider = str(model_cfg.get("provider") or "").strip().lower()
-        base_url = str(model_cfg.get("base_url") or "").strip().rstrip("/")
+        base_url = str(model_cfg.get("base_url") or "").strip()
         if not provider:
             default = model_cfg.get("default")
             if isinstance(default, Mapping):
@@ -212,6 +212,10 @@ def _classify_profile(profile: str, bridge_providers: frozenset[str]) -> str:
 
     if base_url:
         host = _host_from_url(base_url)
+        if not host:
+            # A present-but-hostless or unparseable endpoint is not proof of a
+            # cloud route: fail closed to unknown, never default to cloud.
+            return "unknown"
         is_cloud_bridge = provider in bridge_providers and _host_is_loopback(host)
         if is_cloud_bridge:
             return "cloud"
@@ -224,35 +228,55 @@ def _classify_profile(profile: str, bridge_providers: frozenset[str]) -> str:
 def _host_from_url(value: str) -> str:
     if not value:
         return ""
-    parsed = urlparse(value if "://" in value else f"http://{value}")
-    return (parsed.hostname or "").strip().lower().rstrip(".")
+    try:
+        parsed = urlparse(value if "://" in value else f"http://{value}")
+        return (parsed.hostname or "").strip().lower().rstrip(".")
+    except ValueError:
+        # urlparse raises for malformed IPv6 literals when .hostname is read;
+        # an unparseable endpoint is unknown, not a crash and not cloud.
+        return ""
+
+
+def _coerce_ip(host: str):
+    """Parse `host` as an IP, unwrapping IPv4-mapped IPv6 and accepting
+    alternate inet_aton notations (hex/octal/single-integer IPv4)."""
+    import ipaddress
+    import socket
+
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        if not host or not any(c.isdigit() for c in host):
+            return None
+        if any(c not in "0123456789abcdefABCDEFxX." for c in host):
+            return None
+        try:
+            return ipaddress.ip_address(socket.inet_aton(host))
+        except (OSError, ValueError):
+            return None
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        return ip.ipv4_mapped
+    return ip
 
 
 def _host_is_loopback(host: str) -> bool:
-    import ipaddress
-
     if not host:
         return False
     if host == "localhost" or host.endswith(".localhost"):
         return True
-    try:
-        return ipaddress.ip_address(host).is_loopback
-    except ValueError:
-        return False
+    ip = _coerce_ip(host)
+    return bool(ip is not None and ip.is_loopback)
 
 
 def _host_is_local(host: str) -> bool:
-    import ipaddress
-
     if not host:
         return False
     if host in _LOCAL_HOST_ALIASES or host.endswith(".localhost"):
         return True
     if host.endswith(".local"):
         return True
-    try:
-        ip = ipaddress.ip_address(host)
-    except ValueError:
+    ip = _coerce_ip(host)
+    if ip is None:
         return False
     return bool(ip.is_loopback or ip.is_private or ip.is_link_local or ip.is_unspecified)
 
