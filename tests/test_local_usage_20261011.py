@@ -322,6 +322,16 @@ class UsageTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             usage.parse_since("garbage")
 
+    def test_clean_model_value_rejects_markup_and_spoofing(self):
+        self.assertEqual(usage.clean_model_value("gemini-3.8-flash-high"), "gemini-3.8-flash-high")
+        self.assertEqual(usage.clean_model_value("strata/qwen3.8-flash-next-strata-iq3-s"),
+                         "strata/qwen3.8-flash-next-strata-iq3-s")
+        for bad in ("`evil`", "[link](https://example.invalid)", "has space",
+                    "line\nbreak", "", None, 42, "x" * 129, "-leading-dash"):
+            self.assertEqual(usage.clean_model_value(bad), "unknown", repr(bad))
+        self.assertEqual(usage.model_key("`bridge-acp`", "model-A"), "unknown/model-A")
+        self.assertEqual(usage.model_key("provider", "[x](y)"), "provider/unknown")
+
     def test_parse_until_date_only_covers_final_day_and_offsets(self):
         from datetime import datetime, timedelta, timezone
         day = datetime.strptime("2026-10-12", "%Y-%m-%d")

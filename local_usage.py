@@ -200,10 +200,18 @@ def model_key(provider: object, model: object) -> str:
     return clean_model_value(provider) + "/" + clean_model_value(model)
 
 
+MODEL_VALUE_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+/@-]{0,127}\Z")
+
+
 def clean_model_value(value: object) -> str:
-    if not isinstance(value, str) or not value or len(value) > 128:
-        return "unknown"
-    if any(ord(ch) < 32 for ch in value):
+    """Reduce a DB-supplied provider/model value to a safe identifier.
+
+    Values render into Markdown and ``provider/model`` keys, so anything
+    outside the identifier allowlist (backticks, brackets, whitespace,
+    controls, ...) collapses to ``unknown`` instead of breaking fences,
+    forging links, or spoofing a bridge-provider row.
+    """
+    if not isinstance(value, str) or not MODEL_VALUE_RE.fullmatch(value):
         return "unknown"
     return value
 

@@ -1179,3 +1179,11 @@ def test_read_only_connect_refuses_missing_and_opens_special_chars(tmp_path):
             ro.execute("INSERT INTO t VALUES (1)")
     finally:
         ro.close()
+
+
+def test_read_only_connect_error_does_not_leak_path(tmp_path):
+    api = _load_plugin_api()
+    secret_path = tmp_path / "private-home" / "kanban.db"
+    with pytest.raises(ValueError, match="^source database unavailable$") as excinfo:
+        api._read_only_connect(secret_path)
+    assert str(tmp_path) not in str(excinfo.value)

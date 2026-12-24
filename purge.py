@@ -51,7 +51,7 @@ def _usage():
 def _connect_read(path: Path) -> sqlite3.Connection:
     """Read-only connection: a dry-run must not create WAL/SHM or touch bytes."""
     if not path.is_file():
-        raise ValueError("source database unavailable: " + str(path))
+        raise ValueError("source database unavailable")
     db = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=5)
     db.row_factory = sqlite3.Row
     db.execute("PRAGMA query_only=ON")
@@ -60,7 +60,7 @@ def _connect_read(path: Path) -> sqlite3.Connection:
 
 def _connect_write(path: Path) -> sqlite3.Connection:
     if not path.is_file():
-        raise ValueError("source database unavailable: " + str(path))
+        raise ValueError("source database unavailable")
     db = sqlite3.connect(path.resolve(), timeout=5)
     db.row_factory = sqlite3.Row
     return db
@@ -217,7 +217,7 @@ def purge(home: Path, board: str | None = None, profile: str | None = None,
             with closing(_connect_write(board_paths[slug])) as db, db:
                 deleted_runs += _delete_in(db, "task_runs", "id", ids)
         except (OSError, sqlite3.Error) as exc:
-            errors.append(f"{slug}: {type(exc).__name__}: {exc}")
+            errors.append(f"{slug}: {type(exc).__name__}")
             del target_by_board[slug]
     return {
         "schema_id": SCHEMA_ID,

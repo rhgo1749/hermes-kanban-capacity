@@ -318,7 +318,7 @@ def _load_admission():
 def _read_only_connect(path: Path, *, timeout: float = 2.0) -> sqlite3.Connection:
     """Read-only connection via a percent-encoded URI (never creates a DB)."""
     if not path.is_file():
-        raise ValueError("source database unavailable: " + str(path))
+        raise ValueError("source database unavailable")
     conn = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=timeout)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA query_only=ON")
@@ -718,7 +718,7 @@ def _enforcement_status(home: Path) -> dict[str, Any]:
                 continue
             markers = sorted(root.glob("*.json"))
         except OSError as exc:
-            errors.append(f"{root}: {type(exc).__name__}: {exc}")
+            errors.append(f"marker root unreadable: {type(exc).__name__}")
             continue
         for marker in markers:
             try:
@@ -773,7 +773,7 @@ def get_limits() -> dict[str, Any]:
             "state": "unverified",
             "live_instances": [],
             "stale_markers": 0,
-            "errors": [f"enforcement marker scan failed: {type(exc).__name__}: {exc}"],
+            "errors": [f"enforcement marker scan failed: {type(exc).__name__}"],
         }
 
     try:
@@ -805,7 +805,7 @@ def get_limits() -> dict[str, Any]:
         usage.update(_pool_usage(kanban, current_board))
     except Exception as exc:  # fail open for reads, never fabricate numbers
         usage["pools_available"] = False
-        usage_errors.append(f"pool usage unavailable: {type(exc).__name__}: {exc}")
+        usage_errors.append(f"pool usage unavailable: {type(exc).__name__}")
     try:
         total = _global_usage(current_board)
         total["capacity"] = kanban.get("max_in_progress")
@@ -813,7 +813,7 @@ def get_limits() -> dict[str, Any]:
         total["restart_required"] = not caps_ready
         usage["total"] = total
     except Exception as exc:
-        usage_errors.append(f"total usage unavailable: {type(exc).__name__}: {exc}")
+        usage_errors.append(f"total usage unavailable: {type(exc).__name__}")
     try:
         per_profile_cap = kanban.get("max_in_progress_per_profile")
         usage["per_profile"] = [
@@ -828,11 +828,11 @@ def get_limits() -> dict[str, Any]:
             for profile, counts in sorted(_per_profile_usage(current_board).items())
         ]
     except Exception as exc:
-        usage_errors.append(f"per-profile usage unavailable: {type(exc).__name__}: {exc}")
+        usage_errors.append(f"per-profile usage unavailable: {type(exc).__name__}")
     try:
         usage["backlog"] = _backlog_usage(current_board)
     except Exception as exc:
-        usage_errors.append(f"backlog usage unavailable: {type(exc).__name__}: {exc}")
+        usage_errors.append(f"backlog usage unavailable: {type(exc).__name__}")
 
     return {
         "limits": entries,
@@ -985,7 +985,7 @@ def get_usage(
             "watermark": watermark,
             "bridge_providers": bridge,
             "report": None,
-            "error": f"{type(exc).__name__}: {exc}"[:300],
+            "error": type(exc).__name__,
         }
     return {"watermark": watermark, "bridge_providers": bridge, "report": report, "error": None}
 
@@ -1032,7 +1032,7 @@ def post_usage_purge(request: Request, payload: Any = Body(...)) -> dict[str, An
         raise HTTPException(status_code=400, detail=str(exc)[:200]) from exc
     except Exception as exc:
         raise HTTPException(
-            status_code=500, detail=f"purge failed: {type(exc).__name__}: {exc}"[:300]
+            status_code=500, detail=f"purge failed: {type(exc).__name__}"
         ) from exc
     # 리셋 규칙은 watermark.should_reset이 한 곳에서 판정한다(조건식 복제 제거).
     if confirm and _load_watermark().should_reset(
