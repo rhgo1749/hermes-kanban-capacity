@@ -324,7 +324,7 @@ def handle_overview(args: str, *, summarise: Callable[..., dict[str, Any]],
         if parsed["since"] is not None:
             since_bound = _usage().parse_since(parsed["since"])
         if parsed["until"] is not None:
-            until_bound = _usage().parse_since(parsed["until"])
+            until_bound = _usage().parse_until(parsed["until"])
     except ValueError as exc:
         return "❌ " + str(exc)[:160]
 

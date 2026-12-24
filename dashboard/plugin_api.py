@@ -959,7 +959,7 @@ def get_usage(
         # read; the watermark itself is never moved by a read. An explicit upper
         # bound with no lower bound reads full history capped at ``until`` — the
         # watermark is never applied as a hidden lower bound that could exceed it.
-        upper = usage.parse_since(until) if until is not None else None
+        upper = usage.parse_until(until) if until is not None else None
         if since is not None:
             lower = usage.parse_since(since)
         elif upper is not None:
@@ -1004,7 +1004,10 @@ def post_usage_purge(request: Request, payload: Any = Body(...)) -> dict[str, An
         if value is not None and not isinstance(value, str):
             raise HTTPException(status_code=400, detail="time bounds must be epoch or date strings")
         try:
-            bounds.append(usage.parse_since(value) if value is not None else None)
+            bounds.append(
+                (usage.parse_until(value) if key == "until" else usage.parse_since(value))
+                if value is not None else None
+            )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)[:200]) from exc
     since, until = bounds

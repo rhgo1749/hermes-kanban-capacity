@@ -476,17 +476,51 @@ def unavailable_report(
     }
 
 
-def parse_since(value: str) -> int:
+def _parse_timestamp(value: str, *, end_of_day: bool) -> int:
+    """Parse an epoch / date / datetime bound to epoch seconds.
+
+    Date-only values mean start-of-day for a lower bound and the last
+    second of the day for an upper bound (``end_of_day``). Datetime forms
+    may carry a timezone offset (``Z`` or ``+HH:MM``); naive values are
+    local time, matching the previous ``strptime`` behaviour.
+    """
+    from datetime import datetime as _dt, timedelta as _td
+
     value = value.strip()
     if value.isdigit():
         return int(value)
-    from datetime import datetime as _dt
-    for fmt in ("%Y-%m-%dT%H:%M:%S", "%Y-%m-%dT%H:%M", "%Y-%m-%d %H:%M", "%Y-%m-%d"):
-        try:
-            return int(_dt.strptime(value, fmt).timestamp())
-        except ValueError:
-            continue
-    raise ValueError("invalid --since (epoch seconds, YYYY-MM-DD, or datetime-local)")
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+        day = _dt.strptime(value, "%Y-%m-%d")
+        if end_of_day:
+            day += _td(days=1)
+            return int(day.timestamp()) - 1
+        return int(day.timestamp())
+    try:
+        parsed = _dt.fromisoformat(value.replace("Z", "+00:00").replace("z", "+00:00"))
+    except ValueError:
+        parsed = None
+    if parsed is None:
+        for fmt in ("%Y-%m-%dT%H:%M:%S", "%Y-%m-%dT%H:%M", "%Y-%m-%d %H:%M"):
+            try:
+                parsed = _dt.strptime(value, fmt)
+                break
+            except ValueError:
+                continue
+    if parsed is None:
+        raise ValueError(
+            "invalid time bound (epoch seconds, YYYY-MM-DD, or ISO-8601 datetime)"
+        )
+    return int(parsed.timestamp())
+
+
+def parse_since(value: str) -> int:
+    """Inclusive lower bound: a date-only value means start of that day."""
+    return _parse_timestamp(value, end_of_day=False)
+
+
+def parse_until(value: str) -> int:
+    """Inclusive upper bound: a date-only value covers the whole final day."""
+    return _parse_timestamp(value, end_of_day=True)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -500,7 +534,7 @@ def main(argv: list[str] | None = None) -> int:
         home = home.parent.parent
     try:
         since = parse_since(args.since) if args.since else None
-        until = parse_since(args.until) if args.until else None
+        until = parse_until(args.until) if args.until else None
         result = summarise(home, args.board, since, until)
         payload = json.dumps(result, ensure_ascii=False, separators=(",", ":"))
         if len(payload.encode("utf-8")) > 56 * 1024:

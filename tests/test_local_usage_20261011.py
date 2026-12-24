@@ -322,5 +322,19 @@ class UsageTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             usage.parse_since("garbage")
 
+    def test_parse_until_date_only_covers_final_day_and_offsets(self):
+        from datetime import datetime, timedelta, timezone
+        day = datetime.strptime("2026-10-12", "%Y-%m-%d")
+        start = int(day.timestamp())
+        # Date-only until = last second of that day, not its midnight.
+        self.assertEqual(usage.parse_until("2026-10-12"),
+                         int((day + timedelta(days=1)).timestamp()) - 1)
+        self.assertEqual(usage.parse_since("2026-10-12"), start)
+        # Explicit offsets are honoured (naive forms stay local).
+        aware = datetime(2026, 10, 12, 12, 0, tzinfo=timezone(timedelta(hours=9)))
+        self.assertEqual(usage.parse_since("2026-10-12T12:00:00+09:00"), int(aware.timestamp()))
+        self.assertEqual(usage.parse_until("2026-10-12T12:00:00Z"),
+                         int(datetime(2026, 10, 12, 12, 0, tzinfo=timezone.utc).timestamp()))
+
 if __name__ == "__main__":
     unittest.main()
