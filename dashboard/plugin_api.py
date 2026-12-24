@@ -304,13 +304,21 @@ def _load_admission():
 # Usage — claim-time running-task classification only
 # ---------------------------------------------------------------------------
 
+def _read_only_connect(path: Path, *, timeout: float = 2.0) -> sqlite3.Connection:
+    """Read-only connection via a percent-encoded URI (never creates a DB)."""
+    if not path.is_file():
+        raise ValueError("source database unavailable: " + str(path))
+    conn = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=timeout)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA query_only=ON")
+    return conn
+
+
 def _board_conn(board: Optional[str]) -> sqlite3.Connection:
     from hermes_cli import kanban_db as kb
 
     path = kb.kanban_db_path(board=board)
-    conn = sqlite3.connect(str(path))
-    conn.row_factory = sqlite3.Row
-    return conn
+    return _read_only_connect(Path(path))
 
 
 def _board_db_paths_by_resolved(current_board: Optional[str]) -> dict[str, Path]:
@@ -364,7 +372,7 @@ def _per_profile_usage(current_board: Optional[str]) -> dict[str, dict[str, int]
 
     for path in _board_db_paths_by_resolved(current_board).values():
         try:
-            conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+            conn = _read_only_connect(path)
             try:
                 rows = conn.execute(
                     "SELECT COALESCE(NULLIF(assignee, ''), '(unassigned)') AS profile, "
@@ -380,7 +388,7 @@ def _per_profile_usage(current_board: Optional[str]) -> dict[str, dict[str, int]
                         entry["waiting"] += int(row[2])
             finally:
                 conn.close()
-        except sqlite3.Error:
+        except (sqlite3.Error, ValueError, OSError):
             continue
     return counts
 
@@ -396,7 +404,7 @@ def _backlog_usage(current_board: Optional[str]) -> dict[str, int]:
     backlog = {status: 0 for status in BACKLOG_STATUSES}
     for path in _board_db_paths_by_resolved(current_board).values():
         try:
-            conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+            conn = _read_only_connect(path)
             try:
                 rows = conn.execute(
                     "SELECT status, COUNT(*) AS n FROM tasks "
@@ -407,7 +415,7 @@ def _backlog_usage(current_board: Optional[str]) -> dict[str, int]:
                         backlog[str(row[0])] += int(row[1])
             finally:
                 conn.close()
-        except sqlite3.Error:
+        except (sqlite3.Error, ValueError, OSError):
             continue
     backlog["total"] = sum(backlog[s] for s in BACKLOG_STATUSES)
     return backlog

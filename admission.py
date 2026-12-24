@@ -328,11 +328,20 @@ def board_db_paths() -> tuple[Path, ...]:
     return tuple(dict.fromkeys(p.resolve() for p in candidates))
 
 
+def _read_only_connect(path: Path, *, timeout: float = 1.0) -> sqlite3.Connection:
+    """Read-only connection via a percent-encoded URI (never creates a DB)."""
+    if not path.is_file():
+        raise sqlite3.OperationalError("source database unavailable: " + str(path))
+    conn = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=timeout)
+    conn.execute("PRAGMA query_only=ON")
+    return conn
+
+
 def running_assignee_counts(paths: tuple[Path, ...]) -> dict[str, int]:
     counts: dict[str, int] = {}
     for path in paths:
         try:
-            conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=1.0)
+            conn = _read_only_connect(path, timeout=1.0)
             try:
                 rows = conn.execute(
                     "SELECT COALESCE(NULLIF(assignee, ''), '(unassigned)') "

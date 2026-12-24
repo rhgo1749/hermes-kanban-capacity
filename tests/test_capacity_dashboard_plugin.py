@@ -1151,3 +1151,28 @@ def test_process_hermes_home_matches_marker_roots_without_proc_environ(tmp_path,
         encoding="utf-8",
     )
     assert api._process_hermes_home(pid) is None
+
+
+def test_read_only_connect_refuses_missing_and_opens_special_chars(tmp_path):
+    """Read helpers must never create a DB and must encode special-char paths."""
+    api = _load_plugin_api()
+    missing = tmp_path / "no such?board" / "kanban.db"
+    with pytest.raises(ValueError):
+        api._read_only_connect(missing)
+    assert not missing.exists()
+
+    weird = tmp_path / "weird ? # dir"
+    weird.mkdir()
+    db_path = weird / "kanban.db"
+    conn = sqlite3.connect(str(db_path))
+    conn.execute("CREATE TABLE t (x INTEGER)")
+    conn.execute("INSERT INTO t VALUES (42)")
+    conn.commit()
+    conn.close()
+    ro = api._read_only_connect(db_path)
+    try:
+        assert ro.execute("SELECT x FROM t").fetchone()[0] == 42
+        with pytest.raises(sqlite3.OperationalError):
+            ro.execute("INSERT INTO t VALUES (1)")
+    finally:
+        ro.close()
