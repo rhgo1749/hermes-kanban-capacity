@@ -42,7 +42,7 @@ import {
   useQuery,
   useQueryClient,
 } from '@hermes/plugin-sdk'
-import { Fragment, useState } from 'react'
+import { Fragment, useRef, useState } from 'react'
 import { jsx, jsxs } from 'react/jsx-runtime'
 
 const ID = 'hermes-kanban-capacity'
@@ -238,6 +238,7 @@ const LOCALES = {
     usagePurgeWould: (runs, profiles) => `Would purge ${runs} runs — profiles: ${profiles}`,
     usagePurgeDone: (runs, profiles) => `Purged ${runs} runs — profiles: ${profiles}`,
     usagePurgeNoProfiles: "none",
+    usagePurgeUnapplied: "Unapplied date edits are not in this purge — press Apply window first.",
   },
   ko: {
     pageTitle: "Kanban Capacity",
@@ -374,6 +375,7 @@ const LOCALES = {
     usagePurgeWould: (runs, profiles) => `${runs}회 실행 삭제 예정 — 대상 프로필: ${profiles}`,
     usagePurgeDone: (runs, profiles) => `${runs}회 실행 삭제 완료 — 대상 프로필: ${profiles}`,
     usagePurgeNoProfiles: "없음",
+    usagePurgeUnapplied: "적용하지 않은 날짜 변경은 이 삭제에 반영되지 않습니다 — 먼저 기간 적용을 누르세요.",
   },
   zh: {
     pageTitle: "Kanban Capacity",
@@ -510,6 +512,7 @@ const LOCALES = {
     usagePurgeWould: (runs, profiles) => `将清除 ${runs} 次运行 — 受影响配置档：${profiles}`,
     usagePurgeDone: (runs, profiles) => `已清除 ${runs} 次运行 — 受影响配置档：${profiles}`,
     usagePurgeNoProfiles: "无",
+    usagePurgeUnapplied: "未应用的日期编辑未包含在此次清除中——请先点击应用窗口。",
   },
   ja: {
     pageTitle: "Kanban Capacity",
@@ -646,6 +649,7 @@ const LOCALES = {
     usagePurgeWould: (runs, profiles) => `${runs} 回の実行を削除します — 対象プロファイル：${profiles}`,
     usagePurgeDone: (runs, profiles) => `${runs} 回の実行を削除しました — 対象プロファイル：${profiles}`,
     usagePurgeNoProfiles: "なし",
+    usagePurgeUnapplied: "未適用の日付編集はこの削除に含まれません — 先に期間を適用してください。",
   },
 }
 
@@ -1237,9 +1241,25 @@ function UsagePurgePanel(props) {
     jsxs('div', { className: 'flex flex-wrap items-center gap-2', children: [
       jsx(ActionButton, { disabled: props.busy, onClick: props.onDryRun, children: t('usagePurge') }),
       result && result.commit === false
-        ? jsx(ActionButton, { disabled: props.busy, onClick: props.onConfirm, children: t('usagePurgeConfirm') })
+        ? jsx(ActionButton, { disabled: props.busy || props.unapplied, onClick: props.onConfirm, children: t('usagePurgeConfirm') })
         : null,
     ] }),
+    props.unapplied
+      ? jsx('p', {
+          className: 'text-[0.75rem] text-(--ui-text-secondary)',
+          role: 'status',
+          children: t('usagePurgeUnapplied'),
+        })
+      : null,
+    result && result.commit === false && props.scope
+      ? jsx('p', {
+          className: 'text-[0.75rem] text-(--ui-text-secondary)',
+          children: t('usageScopeBoard') + ': ' + (props.scope.board || t('usageScopeAll'))
+            + ' · ' + t('usageScopeProfile') + ': ' + (props.scope.profile || t('usageScopeAll'))
+            + ' · ' + t('usagePeriodFrom') + ': ' + (props.scope.since || '—')
+            + ' · ' + t('usagePeriodTo') + ': ' + (props.scope.until || '—'),
+        })
+      : null,
     result
       ? jsx('p', {
           className: 'text-[0.75rem] text-(--ui-text-secondary)',
@@ -1533,6 +1553,7 @@ function CapacityPage(props) {
   // Issue #27 review: the scope captured by the last dry-run; Confirm
   // re-sends exactly this scope, never a window that changed in between.
   const [purgeScope, setPurgeScope] = useState(null)
+  const purgeInFlightRef = useRef(false)
   const queryClient = useQueryClient()
 
   const limitsQuery = useQuery({
@@ -1758,12 +1779,17 @@ function CapacityPage(props) {
   // The rendered counts are exactly what the endpoint returns (task_runs and
   // profiles — no sessions field anymore).
   const runPurge = function (confirm) {
+    // Synchronous in-flight guard: state updates are async, so a double
+    // click in the same tick must not fire two commits.
+    if (purgeInFlightRef.current) return
+    if (confirm && !purgeScope) return
+    purgeInFlightRef.current = true
     setPurgeBusy(true)
     setPurgeError(null)
     // Issue #27 review: Confirm commits the exact scope of the last
     // dry-run; a dry-run captures its scope so the second click can never
     // widen it to a window that changed in between.
-    const scope = confirm && purgeScope ? purgeScope : {
+    const scope = confirm ? purgeScope : {
       board: usageBoard,
       profile: usageProfile,
       since: (usageWindow && usageWindow.since) || '',
@@ -1794,6 +1820,7 @@ function CapacityPage(props) {
           setPurgeError(describeError(error, 'save'))
         },
         onSettled: function () {
+          purgeInFlightRef.current = false
           setPurgeBusy(false)
         },
       },
@@ -1814,6 +1841,10 @@ function CapacityPage(props) {
     .map(function (entry) {
       return settingTitle(entry, poolBackends, t)
     })
+
+  const unappliedWindow =
+    usageFrom.trim() !== ((usageWindow && usageWindow.since) || '') ||
+    usageTo.trim() !== ((usageWindow && usageWindow.until) || '')
 
   let body
   if (limitsQuery.isError && !data) {
@@ -1848,6 +1879,8 @@ function CapacityPage(props) {
         profile: usageProfile,
         // Issue #27 review: changing either scope invalidates a pending
         // dry-run just like a period-window edit does.
+        scope: purgeScope,
+        unapplied: unappliedWindow,
         onBoard: function (value) { setUsageBoard(value); invalidatePurge() },
         onProfile: function (value) { setUsageProfile(value); invalidatePurge() },
         onDryRun: function () { runPurge(false) },

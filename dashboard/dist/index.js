@@ -163,6 +163,7 @@
       usagePurgeWould: "Would purge {runs} runs — profiles: {profiles}",
       usagePurgeDone: "Purged {runs} runs — profiles: {profiles}",
       usagePurgeNoProfiles: "none",
+      usagePurgeUnapplied: "Unapplied date edits are not in this purge — press Apply window first.",
     },
     ko: {
       pageTitle: "Kanban Capacity",
@@ -299,6 +300,7 @@
       usagePurgeWould: "{runs}회 실행 삭제 예정 — 대상 프로필: {profiles}",
       usagePurgeDone: "{runs}회 실행 삭제 완료 — 대상 프로필: {profiles}",
       usagePurgeNoProfiles: "없음",
+      usagePurgeUnapplied: "적용하지 않은 날짜 변경은 이 삭제에 반영되지 않습니다 — 먼저 기간 적용을 누르세요.",
     },
     zh: {
       pageTitle: "Kanban Capacity",
@@ -435,6 +437,7 @@
       usagePurgeWould: "将清除 {runs} 次运行 — 受影响配置档：{profiles}",
       usagePurgeDone: "已清除 {runs} 次运行 — 受影响配置档：{profiles}",
       usagePurgeNoProfiles: "无",
+      usagePurgeUnapplied: "未应用的日期编辑未包含在此次清除中——请先点击应用窗口。",
     },
     ja: {
       pageTitle: "Kanban Capacity",
@@ -571,6 +574,7 @@
       usagePurgeWould: "{runs} 回の実行を削除します — 対象プロファイル：{profiles}",
       usagePurgeDone: "{runs} 回の実行を削除しました — 対象プロファイル：{profiles}",
       usagePurgeNoProfiles: "なし",
+      usagePurgeUnapplied: "未適用の日付編集はこの削除に含まれません — 先に期間を適用してください。",
     },
   };
 
@@ -908,10 +912,20 @@
         result && result.commit === false
           ? h("button", {
               type: "button",
-              disabled: props.busy,
+              disabled: props.busy || props.unapplied,
               onClick: props.onConfirm,
             }, t("usagePurgeConfirm"))
           : null),
+      props.unapplied
+        ? h("p", { className: "hkc-helper", role: "status" }, t("usagePurgeUnapplied"))
+        : null,
+      result && result.commit === false && props.scope
+        ? h("p", { className: "hkc-helper" },
+            t("usageScopeBoard") + ": " + (props.scope.board || t("usageScopeAll"))
+            + " · " + t("usageScopeProfile") + ": " + (props.scope.profile || t("usageScopeAll"))
+            + " · " + t("usagePeriodFrom") + ": " + (props.scope.since || "—")
+            + " · " + t("usagePeriodTo") + ": " + (props.scope.until || "—"))
+        : null,
       result
         ? h("p", { className: "hkc-helper", role: "status" },
             result.commit === true
@@ -1357,6 +1371,7 @@
     // Issue #27 review: the scope captured by the last dry-run; Confirm
     // re-sends exactly this scope, never a window that changed in between.
     const [purgeScope, setPurgeScope] = hooks.useState(null);
+    const purgeInFlightRef = hooks.useRef(false);
 
     const t = function (key, values) { return text(locale, key, values); };
 
@@ -1477,12 +1492,17 @@
     // applied period window; the rendered counts are exactly what the
     // endpoint returns (task_runs and profiles — no sessions field anymore).
     const runPurge = function (confirm) {
+      // Synchronous in-flight guard: state updates are async, so a double
+      // click in the same tick must not fire two commits.
+      if (purgeInFlightRef.current) return;
+      if (confirm && !purgeScope) return;
+      purgeInFlightRef.current = true;
       setPurgeBusy(true);
       setPurgeError(null);
       // Issue #27 review: Confirm commits the exact scope of the last
       // dry-run; a dry-run captures its scope so the second click can never
       // widen it to a window that changed in between.
-      const scope = confirm && purgeScope ? purgeScope : {
+      const scope = confirm ? purgeScope : {
         board: usageBoard,
         profile: usageProfile,
         since: (usageWindow && usageWindow.since) || "",
@@ -1512,6 +1532,7 @@
       }).catch(function (error) {
         setPurgeError(describeError(error, "save"));
       }).finally(function () {
+        purgeInFlightRef.current = false;
         setPurgeBusy(false);
       });
     };
@@ -1686,6 +1707,10 @@
       .filter(function (entry) { return entry.restart_required === true; })
       .map(settingTitle);
 
+    const unappliedWindow =
+      usageFrom.trim() !== ((usageWindow && usageWindow.since) || "")
+      || usageTo.trim() !== ((usageWindow && usageWindow.until) || "");
+
     return h("main", { className: "hkc" },
       h("header", { className: "hkc-header" },
         h("div", { className: "hkc-title-block" },
@@ -1748,6 +1773,8 @@
               profiles: usageScopes ? usageScopes.profiles : [],
               board: usageBoard,
               profile: usageProfile,
+              scope: purgeScope,
+              unapplied: unappliedWindow,
               // Issue #27 review: changing either scope invalidates a pending
               // dry-run just like a period-window edit does. 보드/프로필은
               // 삭제 스코프 역할과 함께 리포트 조회 조건에도 즉시 반영한다.
