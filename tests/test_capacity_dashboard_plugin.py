@@ -1187,3 +1187,58 @@ def test_read_only_connect_error_does_not_leak_path(tmp_path):
     with pytest.raises(ValueError, match="^source database unavailable$") as excinfo:
         api._read_only_connect(secret_path)
     assert str(tmp_path) not in str(excinfo.value)
+
+
+def test_get_usage_error_is_type_only_and_leaks_no_path(tmp_path, monkeypatch):
+    import types
+
+    api = _load_plugin_api()
+    monkeypatch.setattr(api, "_dashboard_home", lambda: tmp_path)
+    monkeypatch.setattr(api, "_runtime_config", lambda: {})
+    monkeypatch.setattr(
+        api, "_load_watermark",
+        lambda: types.SimpleNamespace(read=lambda home: {"since": None, "set_at": None}),
+    )
+
+    def _boom(*args, **kwargs):
+        raise OSError(f"disk failure at {tmp_path}/secret/kanban.db")
+
+    monkeypatch.setattr(
+        api, "_load_usage",
+        lambda: types.SimpleNamespace(BOARD_RE=api.__dict__.get("BOARD_RE") or None,
+                                      summarise=_boom),
+    )
+    # get_usage validates scope against usage.BOARD_RE only when board given;
+    # call unscoped so the fake engine is reached.
+    body = api.get_usage()
+    assert body["report"] is None
+    assert body["error"] == "OSError"
+    assert str(tmp_path) not in str(body)
+
+
+def test_post_usage_purge_500_detail_leaks_no_path(tmp_path, monkeypatch):
+    import types
+
+    api = _load_plugin_api()
+    monkeypatch.setattr(api, "_dashboard_home", lambda: tmp_path)
+    usage_mod = types.SimpleNamespace(
+        BOARD_RE=__import__("re").compile(r"[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?\Z"),
+        PROFILE_RE=__import__("re").compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}\Z"),
+        parse_since=lambda v: 0,
+        parse_until=lambda v: 0,
+    )
+    monkeypatch.setattr(api, "_load_usage", lambda: usage_mod)
+
+    def _boom(*args, **kwargs):
+        raise OSError(f"sqlite failure at {tmp_path}/secret/kanban.db")
+
+    monkeypatch.setattr(api, "_load_purge", lambda: types.SimpleNamespace(purge=_boom))
+    request = types.SimpleNamespace(
+        app=types.SimpleNamespace(state=types.SimpleNamespace(auth_required=False)),
+        state=types.SimpleNamespace(),
+    )
+    with pytest.raises(api.HTTPException) as excinfo:
+        api.post_usage_purge(request, {})
+    assert excinfo.value.status_code == 500
+    assert excinfo.value.detail == "purge failed: OSError"
+    assert str(tmp_path) not in str(excinfo.value.detail)

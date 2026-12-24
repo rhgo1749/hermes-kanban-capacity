@@ -1172,6 +1172,83 @@ async function runTests() {
     console.log('Issue #27 stale-dry-run invalidation passed.');
   }
 
+  // Issue #43 — purge confirmation states the captured effective scope,
+  // unapplied date edits warn instead of silently joining the purge, and a
+  // synchronous in-flight guard keeps a same-tick double-click from
+  // committing twice.
+  {
+    const purgeBodies = [];
+    const mounted = await mount({
+      hostLocale: 'en-US',
+      fetchJSON: async (url, init) => {
+        if (url.endsWith('/usage/purge')) {
+          const body = JSON.parse(init.body || '{}');
+          purgeBodies.push(body);
+          return {
+            schema_id: 'kanban-usage-purge-v1',
+            commit: body.confirm === true,
+            scope: {
+              board: body.board || null,
+              profile: body.profile || null,
+              since: body.since || null,
+              until: body.until || null,
+            },
+            boards: ['test-board'],
+            task_runs: 3,
+            profiles: ['tester-1'],
+            errors: [],
+          };
+        }
+        if (url.endsWith('/usage/scopes')) {
+          return { boards: ['test-board', 'other-board'], profiles: ['tester-1', 'tester-2'] };
+        }
+        if (url.indexOf('/usage') >= 0) return minimalUsagePayload();
+        return makePayload();
+      },
+    });
+    await openTab('Usage');
+    const fromInput = document.getElementById('hkc-usage-from');
+    const toInput = document.getElementById('hkc-usage-to');
+    await act(async () => setInputValue(fromInput, '2026-11-28T09:00'));
+    await act(async () => setInputValue(toInput, '2026-12-01T18:30'));
+    await act(async () => buttonByText('Apply window').dispatchEvent(new window.MouseEvent('click', { bubbles: true })));
+    await act(async () => buttonByText('Purge usage').dispatchEvent(new window.MouseEvent('click', { bubbles: true })));
+    assert(buttonByText('Confirm purge'), 'Confirm purge appears after a dry run');
+    assert(document.body.textContent.includes(
+      'Board: All · Profile: All · From: 2026-11-28T09:00 · To: 2026-12-01T18:30'),
+      'the confirmation shows the exact captured effective scope');
+    assert(!document.body.textContent.includes('Unapplied date edits'),
+      'no unapplied-edit warning while drafts match the applied window');
+    // Editing a date without Apply warns and invalidates the pending dry-run;
+    // the dry-run itself stays available and still scopes to the applied window.
+    await act(async () => setInputValue(fromInput, '2026-11-28T09:30'));
+    assert(document.body.textContent.includes('Unapplied date edits are not in this purge'),
+      'an unapplied date edit renders the warning');
+    assert(!buttonByText('Confirm purge'), 'unapplied edits invalidate the pending Confirm');
+    await act(async () => buttonByText('Purge usage').dispatchEvent(new window.MouseEvent('click', { bubbles: true })));
+    assert(buttonByText('Confirm purge'), 'a fresh dry run restores Confirm');
+    assert.strictEqual(purgeBodies[purgeBodies.length - 1].since, '2026-11-28T09:00',
+      'the fresh dry run still scopes to the applied window, not the draft');
+    // Applying the edit clears the warning (Confirm is invalidated again).
+    await act(async () => buttonByText('Apply window').dispatchEvent(new window.MouseEvent('click', { bubbles: true })));
+    assert(!document.body.textContent.includes('Unapplied date edits'),
+      'Apply clears the unapplied-edit warning');
+    await act(async () => buttonByText('Purge usage').dispatchEvent(new window.MouseEvent('click', { bubbles: true })));
+    assert(document.body.textContent.includes(
+      'Board: All · Profile: All · From: 2026-11-28T09:30 · To: 2026-12-01T18:30'),
+      'the captured scope now reflects the applied edit');
+    // Two clicks in the same tick fire exactly one confirm POST.
+    const confirmsBefore = purgeBodies.filter((b) => b.confirm === true).length;
+    await act(async () => {
+      buttonByText('Confirm purge').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+      buttonByText('Confirm purge').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    });
+    assert.strictEqual(purgeBodies.filter((b) => b.confirm === true).length, confirmsBefore + 1,
+      'the in-flight guard prevents a duplicate confirm from a same-tick double-click');
+    await unmount(mounted.root);
+    console.log('Issue #43 purge scope display, unapplied-edit warning and double-submit guard passed.');
+  }
+
   // Issue #37 — period preset select immediately left of Apply: a rolling
   // preset syncs From/To and queries immediately; a manual edit followed by
   // Apply falls back to Custom; the toolbar row wraps instead of overflowing.

@@ -1160,7 +1160,7 @@ def _canonical_write(key: str, value: int) -> dict[str, Any]:
     except Exception as exc:
         raise HTTPException(
             status_code=503,
-            detail=f"config.yaml refused write (fail closed): {exc}",
+            detail=f"config.yaml refused write (fail closed): {type(exc).__name__}",
         ) from exc
 
     kanban_raw = raw.get("kanban")
@@ -1198,7 +1198,7 @@ def _canonical_write(key: str, value: int) -> dict[str, Any]:
     except Exception as exc:
         raise HTTPException(
             status_code=503,
-            detail=f"config.yaml refused write (fail closed): {exc}",
+            detail=f"config.yaml refused write (fail closed): {type(exc).__name__}",
         ) from exc
     return {"path": str(config_path)}
 

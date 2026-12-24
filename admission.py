@@ -331,7 +331,7 @@ def board_db_paths() -> tuple[Path, ...]:
 def _read_only_connect(path: Path, *, timeout: float = 1.0) -> sqlite3.Connection:
     """Read-only connection via a percent-encoded URI (never creates a DB)."""
     if not path.is_file():
-        raise sqlite3.OperationalError("source database unavailable: " + str(path))
+        raise sqlite3.OperationalError("source database unavailable")
     conn = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=timeout)
     conn.execute("PRAGMA query_only=ON")
     return conn

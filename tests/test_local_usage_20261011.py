@@ -322,6 +322,18 @@ class UsageTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             usage.parse_since("garbage")
 
+    def test_profile_scoped_report_works_over_cap_but_unscoped_refuses(self):
+        board_path = self.home / "kanban" / "boards" / "big"
+        board_path.mkdir(parents=True)
+        (board_path / "board.json").write_text('{"archived":false}')
+        rows = [(i, "pbulk", "{}") for i in range(1, 1601)]
+        rows += [(1601, "ptarget", "{}"), (1602, "ptarget", "{}")]
+        self.create_runs(board_path / "kanban.db", rows)
+        result = usage.summarise(self.home, "big", profile="ptarget")
+        self.assertEqual(result["overall"]["runs"], 2)
+        with self.assertRaises(ValueError):
+            usage.summarise(self.home, "big")
+
     def test_clean_model_value_rejects_markup_and_spoofing(self):
         self.assertEqual(usage.clean_model_value("gemini-3.8-flash-high"), "gemini-3.8-flash-high")
         self.assertEqual(usage.clean_model_value("strata/qwen3.8-flash-next-strata-iq3-s"),
@@ -331,6 +343,10 @@ class UsageTests(unittest.TestCase):
             self.assertEqual(usage.clean_model_value(bad), "unknown", repr(bad))
         self.assertEqual(usage.model_key("`bridge-acp`", "model-A"), "unknown/model-A")
         self.assertEqual(usage.model_key("provider", "[x](y)"), "provider/unknown")
+        # A slash in the provider would spoof the bridge segment on split.
+        self.assertEqual(usage.model_key("bridge-acp/not-a-bridge", "gpt-4"), "unknown/gpt-4")
+        self.assertEqual(usage.clean_provider_value("bridge-acp"), "bridge-acp")
+        self.assertEqual(usage.clean_model_value("qwen2.5:7b"), "qwen2.5:7b")
 
     def test_parse_until_date_only_covers_final_day_and_offsets(self):
         from datetime import datetime, timedelta, timezone
