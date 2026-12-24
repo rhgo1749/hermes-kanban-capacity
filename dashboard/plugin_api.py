@@ -112,13 +112,24 @@ LIVE_CAP_KEYS: frozenset = frozenset({
 #: floor — still boot-loads the caps, so the boundary is the floor + 1.
 LIVE_CAP_MIN_VERSION = "0.23.6"
 
-#: Per-key minimums for whitelisted writes. ``dispatch_stale_timeout_seconds``
-#: is the only key where 0 is a meaningful value (Core: "0 disables stale
-#: detection", kanban_db_dispatch._find_stale_tasks); every other whitelisted
-#: key must be >= 1. Note all three timing keys carry concrete values in
-#: Core's DEFAULT_CONFIG (60 / 2 / 14400), which ``load_config()`` merges —
-#: so their ``saved`` is never None and no unset-default machinery is needed.
+# Per-key minimums for whitelisted writes. ``dispatch_stale_timeout_seconds``
+# is the only key where 0 is a meaningful value (Core: "0 disables stale
+# detection", kanban_db_dispatch._find_stale_tasks); every other whitelisted
+# key must be >= 1. Note all three timing keys carry concrete values in
+# Core's DEFAULT_CONFIG (60 / 2 / 14400), which ``load_config()`` merges —
+# so their ``saved`` is never None and no unset-default machinery is needed.
 KEY_MINIMUMS: dict[str, int] = {"kanban.dispatch_stale_timeout_seconds": 0}
+
+# Per-key maximums for whitelisted writes: an unbounded integer would
+# effectively disable the bound the setting exists to enforce. Global caps
+# and pool capacities share a generous 1000 ceiling (orders of magnitude
+# above any sane fleet); timing keys get domain ceilings.
+KEY_MAXIMUMS: dict[str, int] = {
+    "kanban.dispatch_interval_seconds": 3600,        # 1 hour
+    "kanban.failure_limit": 100,
+    "kanban.dispatch_stale_timeout_seconds": 604800,  # 1 week
+}
+DEFAULT_KEY_MAXIMUM = 1000
 
 BOOT_LOADED_REASON = (
     "core gateway reads this key once at boot into _DispatcherSettings "
@@ -1121,6 +1132,9 @@ def _validate_patch(payload: Any) -> tuple[str, int]:
     minimum = KEY_MINIMUMS.get(key, 1)
     if value < minimum:
         raise HTTPException(status_code=400, detail=f"value must be >= {minimum}")
+    maximum = KEY_MAXIMUMS.get(key, DEFAULT_KEY_MAXIMUM)
+    if value > maximum:
+        raise HTTPException(status_code=400, detail=f"value must be <= {maximum}")
     return key, value
 
 

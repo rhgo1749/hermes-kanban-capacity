@@ -724,6 +724,9 @@ BAD_WRITES = [
     pytest.param({"key": "kanban.dispatch_interval_seconds", "value": 7.5}, id="interval-float"),
     pytest.param({"key": "kanban.dispatch_stale_timeout_seconds", "value": -1}, id="stale-negative"),
     pytest.param({"key": "kanban.failure_limit", "value": 0}, id="failure-limit-zero"),
+    pytest.param({"key": "kanban.max_in_progress", "value": 1001}, id="cap-above-maximum"),
+    pytest.param({"key": "kanban.dispatch_interval_seconds", "value": 3601}, id="interval-above-maximum"),
+    pytest.param({"key": "kanban.worker_resources.local-serial-llm.capacity", "value": 1001}, id="pool-capacity-above-maximum"),
     pytest.param({"key": "tools.sentinel.keep", "value": 3}, id="non-kanban-key"),
     pytest.param(
         {"key": "kanban.worker_resources.nonexistent-pool.capacity", "value": 7},
