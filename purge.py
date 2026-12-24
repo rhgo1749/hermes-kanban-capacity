@@ -87,27 +87,27 @@ def _delete_in(db: sqlite3.Connection, table: str, column: str, ids: list) -> in
     return total
 
 
-def _matches_time(started: object, ended: object,
-                  since: int | None, until: int | None) -> bool:
-    """Mirror the read engine's started_at/ended_at window predicate in Python.
-
-    ``started_at`` is primary; ``ended_at`` is the fallback only when
-    ``started_at`` is not an integer. A bound of None is unrestricted.
-    """
-    def side(value: object, bound: int | None, le: bool) -> bool:
-        if bound is None:
-            return True
-        if type(value) is int:
-            return value <= bound if le else value >= bound
-        return False
-
-    if type(started) is int:
-        lo, hi = side(started, since, False), side(started, until, True)
-    elif type(ended) is int:
-        lo, hi = side(ended, since, False), side(ended, until, True)
-    else:
-        lo = hi = since is None and until is None
-    return lo and hi
+def _time_where(since: int | None, until: int | None) -> tuple[str, list[int]]:
+    """SQL window predicate mirroring ``local_usage.read_runs``: ``started_at``
+    is primary; ``ended_at`` is the fallback only when ``started_at`` is not
+    an integer. Returns ``("", [])`` when unbounded."""
+    parts: list[str] = []
+    params: list[int] = []
+    if since is not None:
+        parts.append(
+            "((typeof(started_at)='integer' AND started_at >= ?)"
+            " OR (typeof(started_at)<>'integer'"
+            " AND typeof(ended_at)='integer' AND ended_at >= ?))"
+        )
+        params.extend((since, since))
+    if until is not None:
+        parts.append(
+            "((typeof(started_at)='integer' AND started_at <= ?)"
+            " OR (typeof(started_at)<>'integer'"
+            " AND typeof(ended_at)='integer' AND ended_at <= ?))"
+        )
+        params.extend((until, until))
+    return (" WHERE " + " AND ".join(parts) if parts else ""), params
 
 
 def _scan(home: Path, board: str | None, profile: str | None,
@@ -133,6 +133,10 @@ def _scan(home: Path, board: str | None, profile: str | None,
     board_paths: dict[str, Path] = {}
     profiles: set[str] = set()
     cap = usage.MAX_RUNS_PER_BOARD
+    where, params = _time_where(since, until)
+    if profile is not None:
+        where = where + (" AND " if where else " WHERE ") + "profile = ?"
+        params.append(profile)
     for slug, path in inventory:
         board_paths[slug] = path
         with closing(_connect_read(path)) as db:
@@ -140,18 +144,20 @@ def _scan(home: Path, board: str | None, profile: str | None,
             if not {"id", "profile", "started_at", "ended_at"}.issubset(available):
                 raise ValueError("task_runs telemetry schema unavailable")
             rows = db.execute(
-                "SELECT id, profile, started_at, ended_at FROM task_runs ORDER BY id"
+                "SELECT id, profile FROM task_runs" + where + " ORDER BY id LIMIT ?",
+                (*params, cap + 1),
             ).fetchall()
+        # The cap bounds the *matching* set (filters pushed into SQL), so a
+        # board over the cap can still be trimmed by a narrow scope; an
+        # unbounded match over the cap still refuses a partial purge.
         if len(rows) > cap:
             raise ValueError("run count exceeds limit; refusing partial purge")
         targets: set[int] = set()
         for row in rows:
+            targets.add(row["id"])
             raw_profile = str(row["profile"] or "")
-            if _matches_time(row["started_at"], row["ended_at"], since, until) \
-                    and (profile is None or raw_profile == profile):
-                targets.add(row["id"])
-                if raw_profile:
-                    profiles.add(raw_profile)
+            if raw_profile:
+                profiles.add(raw_profile)
         if targets:
             target_by_board[slug] = targets
     return target_by_board, board_paths, profiles
