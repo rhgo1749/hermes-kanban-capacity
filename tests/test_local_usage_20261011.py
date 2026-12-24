@@ -322,5 +322,62 @@ class UsageTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             usage.parse_since("garbage")
 
+    def test_profile_scoped_report_works_over_cap_but_unscoped_refuses(self):
+        board_path = self.home / "kanban" / "boards" / "big"
+        board_path.mkdir(parents=True)
+        (board_path / "board.json").write_text('{"archived":false}')
+        rows = [(i, "pbulk", "{}") for i in range(1, 1601)]
+        rows += [(1601, "ptarget", "{}"), (1602, "ptarget", "{}")]
+        self.create_runs(board_path / "kanban.db", rows)
+        result = usage.summarise(self.home, "big", profile="ptarget")
+        self.assertEqual(result["overall"]["runs"], 2)
+        with self.assertRaises(ValueError):
+            usage.summarise(self.home, "big")
+
+    def test_multi_board_unscoped_report_counts_every_board(self):
+        # Regression: the loop must not rebind the `profile` scope parameter
+        # to a run's display profile, or later boards get silently filtered.
+        for slug, rows in (("board-a", [(1, "alice", "{}")]),
+                           ("board-b", [(1, "bob", "{}"), (2, "bob", "{}")])):
+            board_path = self.home / "kanban" / "boards" / slug
+            board_path.mkdir(parents=True)
+            (board_path / "board.json").write_text('{"archived":false}')
+            self.create_runs(board_path / "kanban.db", rows)
+        result = usage.summarise(self.home)
+        # 4 runs from the setUp fixture board plus the two boards below.
+        self.assertEqual(result["overall"]["runs"], 7)
+        self.assertEqual(result["boards"]["board-a"]["runs"], 1)
+        self.assertEqual(result["boards"]["board-b"]["runs"], 2)
+        self.assertIn("alice", result["overall"]["by_profile"])
+        self.assertIn("bob", result["overall"]["by_profile"])
+
+    def test_clean_model_value_rejects_markup_and_spoofing(self):
+        self.assertEqual(usage.clean_model_value("gemini-3.8-flash-high"), "gemini-3.8-flash-high")
+        self.assertEqual(usage.clean_model_value("strata/qwen3.8-flash-next-strata-iq3-s"),
+                         "strata/qwen3.8-flash-next-strata-iq3-s")
+        for bad in ("`evil`", "[link](https://example.invalid)", "has space",
+                    "line\nbreak", "", None, 42, "x" * 129, "-leading-dash"):
+            self.assertEqual(usage.clean_model_value(bad), "unknown", repr(bad))
+        self.assertEqual(usage.model_key("`bridge-acp`", "model-A"), "unknown/model-A")
+        self.assertEqual(usage.model_key("provider", "[x](y)"), "provider/unknown")
+        # A slash in the provider would spoof the bridge segment on split.
+        self.assertEqual(usage.model_key("bridge-acp/not-a-bridge", "gpt-4"), "unknown/gpt-4")
+        self.assertEqual(usage.clean_provider_value("bridge-acp"), "bridge-acp")
+        self.assertEqual(usage.clean_model_value("qwen2.5:7b"), "qwen2.5:7b")
+
+    def test_parse_until_date_only_covers_final_day_and_offsets(self):
+        from datetime import datetime, timedelta, timezone
+        day = datetime.strptime("2026-10-12", "%Y-%m-%d")
+        start = int(day.timestamp())
+        # Date-only until = last second of that day, not its midnight.
+        self.assertEqual(usage.parse_until("2026-10-12"),
+                         int((day + timedelta(days=1)).timestamp()) - 1)
+        self.assertEqual(usage.parse_since("2026-10-12"), start)
+        # Explicit offsets are honoured (naive forms stay local).
+        aware = datetime(2026, 10, 12, 12, 0, tzinfo=timezone(timedelta(hours=9)))
+        self.assertEqual(usage.parse_since("2026-10-12T12:00:00+09:00"), int(aware.timestamp()))
+        self.assertEqual(usage.parse_until("2026-10-12T12:00:00Z"),
+                         int(datetime(2026, 10, 12, 12, 0, tzinfo=timezone.utc).timestamp()))
+
 if __name__ == "__main__":
     unittest.main()

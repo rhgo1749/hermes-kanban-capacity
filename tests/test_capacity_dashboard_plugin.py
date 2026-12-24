@@ -724,6 +724,9 @@ BAD_WRITES = [
     pytest.param({"key": "kanban.dispatch_interval_seconds", "value": 7.5}, id="interval-float"),
     pytest.param({"key": "kanban.dispatch_stale_timeout_seconds", "value": -1}, id="stale-negative"),
     pytest.param({"key": "kanban.failure_limit", "value": 0}, id="failure-limit-zero"),
+    pytest.param({"key": "kanban.max_in_progress", "value": 1001}, id="cap-above-maximum"),
+    pytest.param({"key": "kanban.dispatch_interval_seconds", "value": 3601}, id="interval-above-maximum"),
+    pytest.param({"key": "kanban.worker_resources.local-serial-llm.capacity", "value": 1001}, id="pool-capacity-above-maximum"),
     pytest.param({"key": "tools.sentinel.keep", "value": 3}, id="non-kanban-key"),
     pytest.param(
         {"key": "kanban.worker_resources.nonexistent-pool.capacity", "value": 7},
@@ -1151,3 +1154,91 @@ def test_process_hermes_home_matches_marker_roots_without_proc_environ(tmp_path,
         encoding="utf-8",
     )
     assert api._process_hermes_home(pid) is None
+
+
+def test_read_only_connect_refuses_missing_and_opens_special_chars(tmp_path):
+    """Read helpers must never create a DB and must encode special-char paths."""
+    api = _load_plugin_api()
+    missing = tmp_path / "no such?board" / "kanban.db"
+    with pytest.raises(ValueError):
+        api._read_only_connect(missing)
+    assert not missing.exists()
+
+    weird = tmp_path / "weird ? # dir"
+    weird.mkdir()
+    db_path = weird / "kanban.db"
+    conn = sqlite3.connect(str(db_path))
+    conn.execute("CREATE TABLE t (x INTEGER)")
+    conn.execute("INSERT INTO t VALUES (42)")
+    conn.commit()
+    conn.close()
+    ro = api._read_only_connect(db_path)
+    try:
+        assert ro.execute("SELECT x FROM t").fetchone()[0] == 42
+        with pytest.raises(sqlite3.OperationalError):
+            ro.execute("INSERT INTO t VALUES (1)")
+    finally:
+        ro.close()
+
+
+def test_read_only_connect_error_does_not_leak_path(tmp_path):
+    api = _load_plugin_api()
+    secret_path = tmp_path / "private-home" / "kanban.db"
+    with pytest.raises(ValueError, match="^source database unavailable$") as excinfo:
+        api._read_only_connect(secret_path)
+    assert str(tmp_path) not in str(excinfo.value)
+
+
+def test_get_usage_error_is_type_only_and_leaks_no_path(tmp_path, monkeypatch):
+    import types
+
+    api = _load_plugin_api()
+    monkeypatch.setattr(api, "_dashboard_home", lambda: tmp_path)
+    monkeypatch.setattr(api, "_runtime_config", lambda: {})
+    monkeypatch.setattr(
+        api, "_load_watermark",
+        lambda: types.SimpleNamespace(read=lambda home: {"since": None, "set_at": None}),
+    )
+
+    def _boom(*args, **kwargs):
+        raise OSError(f"disk failure at {tmp_path}/secret/kanban.db")
+
+    monkeypatch.setattr(
+        api, "_load_usage",
+        lambda: types.SimpleNamespace(BOARD_RE=api.__dict__.get("BOARD_RE") or None,
+                                      summarise=_boom),
+    )
+    # get_usage validates scope against usage.BOARD_RE only when board given;
+    # call unscoped so the fake engine is reached.
+    body = api.get_usage()
+    assert body["report"] is None
+    assert body["error"] == "OSError"
+    assert str(tmp_path) not in str(body)
+
+
+def test_post_usage_purge_500_detail_leaks_no_path(tmp_path, monkeypatch):
+    import types
+
+    api = _load_plugin_api()
+    monkeypatch.setattr(api, "_dashboard_home", lambda: tmp_path)
+    usage_mod = types.SimpleNamespace(
+        BOARD_RE=__import__("re").compile(r"[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?\Z"),
+        PROFILE_RE=__import__("re").compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}\Z"),
+        parse_since=lambda v: 0,
+        parse_until=lambda v: 0,
+    )
+    monkeypatch.setattr(api, "_load_usage", lambda: usage_mod)
+
+    def _boom(*args, **kwargs):
+        raise OSError(f"sqlite failure at {tmp_path}/secret/kanban.db")
+
+    monkeypatch.setattr(api, "_load_purge", lambda: types.SimpleNamespace(purge=_boom))
+    request = types.SimpleNamespace(
+        app=types.SimpleNamespace(state=types.SimpleNamespace(auth_required=False)),
+        state=types.SimpleNamespace(),
+    )
+    with pytest.raises(api.HTTPException) as excinfo:
+        api.post_usage_purge(request, {})
+    assert excinfo.value.status_code == 500
+    assert excinfo.value.detail == "purge failed: OSError"
+    assert str(tmp_path) not in str(excinfo.value.detail)

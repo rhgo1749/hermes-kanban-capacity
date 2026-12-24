@@ -165,6 +165,29 @@ def test_backend_classification(adm, pool_home):
     assert adm.resolve_profile_backend("nosuchprofile") == "unknown"
 
 
+def test_backend_classification_host_edge_cases(adm, pool_home):
+    # Hostless / unparseable endpoints are unknown, never cloud.
+    _profile_config(pool_home, "hostless",
+                    "model:\n  provider: custom\n  base_url: 'http://'\n")
+    _profile_config(pool_home, "badipv6",
+                    "model:\n  provider: custom\n  base_url: 'http://[::ffff:999.0.0.1]:8080/v1'\n")
+    # IPv4-mapped IPv6 loopback and alternate inet_aton notations are local.
+    _profile_config(pool_home, "mappedloop",
+                    "model:\n  provider: custom\n  base_url: 'http://[::ffff:127.0.0.1]:8080/v1'\n")
+    _profile_config(pool_home, "mappedprivate",
+                    "model:\n  provider: custom\n  base_url: 'http://[::ffff:10.0.0.5]:8080/v1'\n")
+    _profile_config(pool_home, "hexloop",
+                    "model:\n  provider: custom\n  base_url: 'http://0x7f.0.0.1:8080/v1'\n")
+    _profile_config(pool_home, "intloop",
+                    "model:\n  provider: custom\n  base_url: 'http://2130706433:8080/v1'\n")
+    assert adm.resolve_profile_backend("hostless") == "unknown"
+    assert adm.resolve_profile_backend("badipv6") == "unknown"
+    assert adm.resolve_profile_backend("mappedloop") == "local"
+    assert adm.resolve_profile_backend("mappedprivate") == "local"
+    assert adm.resolve_profile_backend("hexloop") == "local"
+    assert adm.resolve_profile_backend("intloop") == "local"
+
+
 def test_membership_rules():
     adm = _load_admission("khc_membership")
     local = adm.Pool("l", 2, "local", ("tester-*",))

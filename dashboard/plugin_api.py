@@ -112,13 +112,24 @@ LIVE_CAP_KEYS: frozenset = frozenset({
 #: floor — still boot-loads the caps, so the boundary is the floor + 1.
 LIVE_CAP_MIN_VERSION = "0.23.6"
 
-#: Per-key minimums for whitelisted writes. ``dispatch_stale_timeout_seconds``
-#: is the only key where 0 is a meaningful value (Core: "0 disables stale
-#: detection", kanban_db_dispatch._find_stale_tasks); every other whitelisted
-#: key must be >= 1. Note all three timing keys carry concrete values in
-#: Core's DEFAULT_CONFIG (60 / 2 / 14400), which ``load_config()`` merges —
-#: so their ``saved`` is never None and no unset-default machinery is needed.
+# Per-key minimums for whitelisted writes. ``dispatch_stale_timeout_seconds``
+# is the only key where 0 is a meaningful value (Core: "0 disables stale
+# detection", kanban_db_dispatch._find_stale_tasks); every other whitelisted
+# key must be >= 1. Note all three timing keys carry concrete values in
+# Core's DEFAULT_CONFIG (60 / 2 / 14400), which ``load_config()`` merges —
+# so their ``saved`` is never None and no unset-default machinery is needed.
 KEY_MINIMUMS: dict[str, int] = {"kanban.dispatch_stale_timeout_seconds": 0}
+
+# Per-key maximums for whitelisted writes: an unbounded integer would
+# effectively disable the bound the setting exists to enforce. Global caps
+# and pool capacities share a generous 1000 ceiling (orders of magnitude
+# above any sane fleet); timing keys get domain ceilings.
+KEY_MAXIMUMS: dict[str, int] = {
+    "kanban.dispatch_interval_seconds": 3600,        # 1 hour
+    "kanban.failure_limit": 100,
+    "kanban.dispatch_stale_timeout_seconds": 604800,  # 1 week
+}
+DEFAULT_KEY_MAXIMUM = 1000
 
 BOOT_LOADED_REASON = (
     "core gateway reads this key once at boot into _DispatcherSettings "
@@ -304,13 +315,21 @@ def _load_admission():
 # Usage — claim-time running-task classification only
 # ---------------------------------------------------------------------------
 
+def _read_only_connect(path: Path, *, timeout: float = 2.0) -> sqlite3.Connection:
+    """Read-only connection via a percent-encoded URI (never creates a DB)."""
+    if not path.is_file():
+        raise ValueError("source database unavailable")
+    conn = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=timeout)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA query_only=ON")
+    return conn
+
+
 def _board_conn(board: Optional[str]) -> sqlite3.Connection:
     from hermes_cli import kanban_db as kb
 
     path = kb.kanban_db_path(board=board)
-    conn = sqlite3.connect(str(path))
-    conn.row_factory = sqlite3.Row
-    return conn
+    return _read_only_connect(Path(path))
 
 
 def _board_db_paths_by_resolved(current_board: Optional[str]) -> dict[str, Path]:
@@ -364,7 +383,7 @@ def _per_profile_usage(current_board: Optional[str]) -> dict[str, dict[str, int]
 
     for path in _board_db_paths_by_resolved(current_board).values():
         try:
-            conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+            conn = _read_only_connect(path)
             try:
                 rows = conn.execute(
                     "SELECT COALESCE(NULLIF(assignee, ''), '(unassigned)') AS profile, "
@@ -380,7 +399,7 @@ def _per_profile_usage(current_board: Optional[str]) -> dict[str, dict[str, int]
                         entry["waiting"] += int(row[2])
             finally:
                 conn.close()
-        except sqlite3.Error:
+        except (sqlite3.Error, ValueError, OSError):
             continue
     return counts
 
@@ -396,7 +415,7 @@ def _backlog_usage(current_board: Optional[str]) -> dict[str, int]:
     backlog = {status: 0 for status in BACKLOG_STATUSES}
     for path in _board_db_paths_by_resolved(current_board).values():
         try:
-            conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+            conn = _read_only_connect(path)
             try:
                 rows = conn.execute(
                     "SELECT status, COUNT(*) AS n FROM tasks "
@@ -407,7 +426,7 @@ def _backlog_usage(current_board: Optional[str]) -> dict[str, int]:
                         backlog[str(row[0])] += int(row[1])
             finally:
                 conn.close()
-        except sqlite3.Error:
+        except (sqlite3.Error, ValueError, OSError):
             continue
     backlog["total"] = sum(backlog[s] for s in BACKLOG_STATUSES)
     return backlog
@@ -699,7 +718,7 @@ def _enforcement_status(home: Path) -> dict[str, Any]:
                 continue
             markers = sorted(root.glob("*.json"))
         except OSError as exc:
-            errors.append(f"{root}: {type(exc).__name__}: {exc}")
+            errors.append(f"marker root unreadable: {type(exc).__name__}")
             continue
         for marker in markers:
             try:
@@ -754,7 +773,7 @@ def get_limits() -> dict[str, Any]:
             "state": "unverified",
             "live_instances": [],
             "stale_markers": 0,
-            "errors": [f"enforcement marker scan failed: {type(exc).__name__}: {exc}"],
+            "errors": [f"enforcement marker scan failed: {type(exc).__name__}"],
         }
 
     try:
@@ -786,7 +805,7 @@ def get_limits() -> dict[str, Any]:
         usage.update(_pool_usage(kanban, current_board))
     except Exception as exc:  # fail open for reads, never fabricate numbers
         usage["pools_available"] = False
-        usage_errors.append(f"pool usage unavailable: {type(exc).__name__}: {exc}")
+        usage_errors.append(f"pool usage unavailable: {type(exc).__name__}")
     try:
         total = _global_usage(current_board)
         total["capacity"] = kanban.get("max_in_progress")
@@ -794,7 +813,7 @@ def get_limits() -> dict[str, Any]:
         total["restart_required"] = not caps_ready
         usage["total"] = total
     except Exception as exc:
-        usage_errors.append(f"total usage unavailable: {type(exc).__name__}: {exc}")
+        usage_errors.append(f"total usage unavailable: {type(exc).__name__}")
     try:
         per_profile_cap = kanban.get("max_in_progress_per_profile")
         usage["per_profile"] = [
@@ -809,11 +828,11 @@ def get_limits() -> dict[str, Any]:
             for profile, counts in sorted(_per_profile_usage(current_board).items())
         ]
     except Exception as exc:
-        usage_errors.append(f"per-profile usage unavailable: {type(exc).__name__}: {exc}")
+        usage_errors.append(f"per-profile usage unavailable: {type(exc).__name__}")
     try:
         usage["backlog"] = _backlog_usage(current_board)
     except Exception as exc:
-        usage_errors.append(f"backlog usage unavailable: {type(exc).__name__}: {exc}")
+        usage_errors.append(f"backlog usage unavailable: {type(exc).__name__}")
 
     return {
         "limits": entries,
@@ -951,7 +970,7 @@ def get_usage(
         # read; the watermark itself is never moved by a read. An explicit upper
         # bound with no lower bound reads full history capped at ``until`` — the
         # watermark is never applied as a hidden lower bound that could exceed it.
-        upper = usage.parse_since(until) if until is not None else None
+        upper = usage.parse_until(until) if until is not None else None
         if since is not None:
             lower = usage.parse_since(since)
         elif upper is not None:
@@ -966,7 +985,7 @@ def get_usage(
             "watermark": watermark,
             "bridge_providers": bridge,
             "report": None,
-            "error": f"{type(exc).__name__}: {exc}"[:300],
+            "error": type(exc).__name__,
         }
     return {"watermark": watermark, "bridge_providers": bridge, "report": report, "error": None}
 
@@ -996,7 +1015,10 @@ def post_usage_purge(request: Request, payload: Any = Body(...)) -> dict[str, An
         if value is not None and not isinstance(value, str):
             raise HTTPException(status_code=400, detail="time bounds must be epoch or date strings")
         try:
-            bounds.append(usage.parse_since(value) if value is not None else None)
+            bounds.append(
+                (usage.parse_until(value) if key == "until" else usage.parse_since(value))
+                if value is not None else None
+            )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)[:200]) from exc
     since, until = bounds
@@ -1010,7 +1032,7 @@ def post_usage_purge(request: Request, payload: Any = Body(...)) -> dict[str, An
         raise HTTPException(status_code=400, detail=str(exc)[:200]) from exc
     except Exception as exc:
         raise HTTPException(
-            status_code=500, detail=f"purge failed: {type(exc).__name__}: {exc}"[:300]
+            status_code=500, detail=f"purge failed: {type(exc).__name__}"
         ) from exc
     # 리셋 규칙은 watermark.should_reset이 한 곳에서 판정한다(조건식 복제 제거).
     if confirm and _load_watermark().should_reset(
@@ -1110,6 +1132,9 @@ def _validate_patch(payload: Any) -> tuple[str, int]:
     minimum = KEY_MINIMUMS.get(key, 1)
     if value < minimum:
         raise HTTPException(status_code=400, detail=f"value must be >= {minimum}")
+    maximum = KEY_MAXIMUMS.get(key, DEFAULT_KEY_MAXIMUM)
+    if value > maximum:
+        raise HTTPException(status_code=400, detail=f"value must be <= {maximum}")
     return key, value
 
 
@@ -1135,7 +1160,7 @@ def _canonical_write(key: str, value: int) -> dict[str, Any]:
     except Exception as exc:
         raise HTTPException(
             status_code=503,
-            detail=f"config.yaml refused write (fail closed): {exc}",
+            detail=f"config.yaml refused write (fail closed): {type(exc).__name__}",
         ) from exc
 
     kanban_raw = raw.get("kanban")
@@ -1173,7 +1198,7 @@ def _canonical_write(key: str, value: int) -> dict[str, Any]:
     except Exception as exc:
         raise HTTPException(
             status_code=503,
-            detail=f"config.yaml refused write (fail closed): {exc}",
+            detail=f"config.yaml refused write (fail closed): {type(exc).__name__}",
         ) from exc
     return {"path": str(config_path)}
 

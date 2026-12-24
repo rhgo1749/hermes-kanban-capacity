@@ -282,6 +282,26 @@ def test_usage_period_preset_controls():
     assert "const [usagePreset, setUsagePreset] = useState('custom')" in text
 
 
+def test_purge_confirmation_parity_with_legacy_half():
+    # Issue #43 (desktop half): mirrors the legacy dashboard's purge
+    # confirmation contract — the captured scope is displayed, unapplied
+    # date edits warn and block Confirm, and a synchronous in-flight ref
+    # guards same-tick double submission. Runtime behaviour is pinned by
+    # the jsdom suite for the legacy half; this pins the mirrored wiring.
+    text = _text()
+    assert text.count("usagePurgeUnapplied:") == 4, "unapplied-edit copy in all four locales"
+    assert "const unappliedWindow =" in text
+    assert "unapplied: unappliedWindow" in text and "scope: purgeScope" in text
+    assert "const purgeInFlightRef = useRef(false)" in text
+    assert "if (purgeInFlightRef.current) return" in text
+    assert "if (confirm && !purgeScope) return" in text
+    assert "purgeInFlightRef.current = true" in text
+    assert "purgeInFlightRef.current = false" in text
+    panel = _match_group(r"function UsagePurgePanel\(props\) \{(.*?)\n\}\n", text, "UsagePurgePanel", re.S)
+    assert "props.unapplied" in panel and "props.scope" in panel
+    assert "disabled: props.busy || props.unapplied" in panel, "Confirm is blocked while edits are unapplied"
+
+
 def test_usage_table_stacks_on_narrow_screens():
     # 모바일 스택: 사용 테이블도 프로필 행과 같은 패턴 — 899px 이하에서 헤드
     # 행을 숨기고 셀 라벨(hkc-usage-cell-label)을 인라인 표시한다. 라벨은

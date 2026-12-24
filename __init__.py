@@ -97,7 +97,10 @@ def _usage_summary(args: dict[str, Any]) -> str:
         value = args.get(key)
         if value is not None and not isinstance(value, str):
             raise ValueError("time bounds must be epoch or date strings")
-        bounds.append(usage.parse_since(value) if value is not None else None)
+        bounds.append(
+            (usage.parse_until(value) if key == "until" else usage.parse_since(value))
+            if value is not None else None
+        )
     since, until = bounds
     home = commands.aggregation_home()
     try:
@@ -152,7 +155,10 @@ def _purge_summary(args: dict[str, Any]) -> str:
         value = args.get(key)
         if value is not None and not isinstance(value, str):
             raise ValueError("time bounds must be epoch or date strings")
-        bounds.append(usage.parse_since(value) if value is not None else None)
+        bounds.append(
+            (usage.parse_until(value) if key == "until" else usage.parse_since(value))
+            if value is not None else None
+        )
     since, until = bounds
     # Always dry-run: ``commit`` is unreachable from the tool path — deletion
     # is reserved for the user-driven command and dashboard surfaces.

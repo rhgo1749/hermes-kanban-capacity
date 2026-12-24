@@ -75,6 +75,7 @@ def read_runs(
     path: Path,
     since: int | None = None,
     until: int | None = None,
+    profile: str | None = None,
 ) -> list[dict[str, Any]]:
     with closing(connect(path)) as db:
         available = columns(db, "task_runs")
@@ -82,7 +83,13 @@ def read_runs(
             raise ValueError("task_runs telemetry schema unavailable")
         names = ("id", "profile", "metadata")
         where_parts = []
-        params: list[int] = []
+        params: list = []
+        if profile is not None:
+            # Profile scope is pushed into SQL (like the time window) so the
+            # 1,500-run cap bounds the *matching* set: a board over the cap
+            # still reports when the scope matches few runs.
+            where_parts.append("profile = ?")
+            params.append(profile)
         if since is not None or until is not None:
             if not {"started_at", "ended_at"}.issubset(available):
                 raise ValueError("run time range unavailable; refusing an unfiltered report")
@@ -197,15 +204,37 @@ def bucket() -> dict[str, Any]:
 
 
 def model_key(provider: object, model: object) -> str:
-    return clean_model_value(provider) + "/" + clean_model_value(model)
+    return clean_provider_value(provider) + "/" + clean_model_value(model)
+
+
+#: Provider identifiers must not contain "/" — renderers split keys on the
+#: first slash, so a slash in the provider segment would let a DB value
+#: spoof a bridge provider (``bridge-acp/not-a-bridge`` renders as bridge).
+PROVIDER_VALUE_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+:@-]{0,127}\Z")
+#: Model identifiers may contain "/" (nested ids) and ":" (Ollama tags).
+MODEL_VALUE_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+/@:-]{0,127}\Z")
+
+
+def _clean_identifier(value: object, pattern: re.Pattern) -> str:
+    if not isinstance(value, str) or not pattern.fullmatch(value):
+        return "unknown"
+    return value
+
+
+def clean_provider_value(value: object) -> str:
+    """Reduce a DB-supplied provider value to a safe, slash-free identifier."""
+    return _clean_identifier(value, PROVIDER_VALUE_RE)
 
 
 def clean_model_value(value: object) -> str:
-    if not isinstance(value, str) or not value or len(value) > 128:
-        return "unknown"
-    if any(ord(ch) < 32 for ch in value):
-        return "unknown"
-    return value
+    """Reduce a DB-supplied model value to a safe identifier.
+
+    Values render into Markdown and ``provider/model`` keys, so anything
+    outside the identifier allowlist (backticks, brackets, whitespace,
+    controls, ...) collapses to ``unknown`` instead of breaking fences,
+    forging links, or spoofing a bridge-provider row.
+    """
+    return _clean_identifier(value, MODEL_VALUE_RE)
 
 
 def summarise(
@@ -234,20 +263,13 @@ def summarise(
     overall = bucket()
     by_board = {}
     counted_sessions: set[tuple[str, str]] = set()
-    # 선택 스코프는 별도 이름으로 보관한다 — 아래 루어가 표시용 로컬
-    # `profile`을 런마다 재바인딩하기 때문에, 필터 비교가 그 재바인딩에
-    # 오염되지 않게 해야 한다(미선택 시 첫 런 이후 필터가 켜지는 버그 방지).
-    selected_profile = profile
     for slug, path in inventory:
         board = bucket()
-        for run in read_runs(path, since, until):
+        for run in read_runs(path, since, until, profile):
             raw_profile = str(run.get("profile") or "")
-            # 저장된 원시 프로필 값과 선택 스코프를 동등 비교한다 — 세션 조회/중복
-            # 제거 작업보다 먼저 걸러내므로 제외된 런은 어떤 집계에도 들어가지
-            # 않는다. 빈/NULL 프로필 런은 선택 시 제외된다(원시 값이 "" 이므로).
-            if selected_profile is not None and raw_profile != selected_profile:
-                continue
-            profile = raw_profile if PROFILE_RE.fullmatch(raw_profile) else "unknown"
+            # Display bucket key only — never rebind the `profile` parameter:
+            # it is the scope passed to read_runs for every board.
+            display_profile = raw_profile if PROFILE_RE.fullmatch(raw_profile) else "unknown"
             session, models = None, []
             try:
                 meta = json.loads(run.get("metadata") or "{}")
@@ -272,7 +294,7 @@ def summarise(
                         reason = usage_reason or "incomplete_token_fields"
             for target in (board, overall):
                 target["runs"] += 1
-                profile_bucket = target["by_profile"].setdefault(profile, {
+                profile_bucket = target["by_profile"].setdefault(display_profile, {
                     "runs": 0, "known_runs": 0, "total_tokens": 0,
                     "read_tokens": 0, "write_tokens": 0,
                     "split_known_runs": 0,
@@ -304,7 +326,7 @@ def summarise(
                     status, model_reason = token_status(source)
                     key = model_key(source.get("billing_provider"), source.get("model"))
                     model_bucket = target["by_model"].setdefault(key, {
-                        "provider": clean_model_value(source.get("billing_provider")),
+                        "provider": clean_provider_value(source.get("billing_provider")),
                         "model": clean_model_value(source.get("model")),
                         "observations": 0,
                         "known_observations": 0,
@@ -476,17 +498,51 @@ def unavailable_report(
     }
 
 
-def parse_since(value: str) -> int:
+def _parse_timestamp(value: str, *, end_of_day: bool) -> int:
+    """Parse an epoch / date / datetime bound to epoch seconds.
+
+    Date-only values mean start-of-day for a lower bound and the last
+    second of the day for an upper bound (``end_of_day``). Datetime forms
+    may carry a timezone offset (``Z`` or ``+HH:MM``); naive values are
+    local time, matching the previous ``strptime`` behaviour.
+    """
+    from datetime import datetime as _dt, timedelta as _td
+
     value = value.strip()
     if value.isdigit():
         return int(value)
-    from datetime import datetime as _dt
-    for fmt in ("%Y-%m-%dT%H:%M:%S", "%Y-%m-%dT%H:%M", "%Y-%m-%d %H:%M", "%Y-%m-%d"):
-        try:
-            return int(_dt.strptime(value, fmt).timestamp())
-        except ValueError:
-            continue
-    raise ValueError("invalid --since (epoch seconds, YYYY-MM-DD, or datetime-local)")
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+        day = _dt.strptime(value, "%Y-%m-%d")
+        if end_of_day:
+            day += _td(days=1)
+            return int(day.timestamp()) - 1
+        return int(day.timestamp())
+    try:
+        parsed = _dt.fromisoformat(value.replace("Z", "+00:00").replace("z", "+00:00"))
+    except ValueError:
+        parsed = None
+    if parsed is None:
+        for fmt in ("%Y-%m-%dT%H:%M:%S", "%Y-%m-%dT%H:%M", "%Y-%m-%d %H:%M"):
+            try:
+                parsed = _dt.strptime(value, fmt)
+                break
+            except ValueError:
+                continue
+    if parsed is None:
+        raise ValueError(
+            "invalid time bound (epoch seconds, YYYY-MM-DD, or ISO-8601 datetime)"
+        )
+    return int(parsed.timestamp())
+
+
+def parse_since(value: str) -> int:
+    """Inclusive lower bound: a date-only value means start of that day."""
+    return _parse_timestamp(value, end_of_day=False)
+
+
+def parse_until(value: str) -> int:
+    """Inclusive upper bound: a date-only value covers the whole final day."""
+    return _parse_timestamp(value, end_of_day=True)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -500,7 +556,7 @@ def main(argv: list[str] | None = None) -> int:
         home = home.parent.parent
     try:
         since = parse_since(args.since) if args.since else None
-        until = parse_since(args.until) if args.until else None
+        until = parse_until(args.until) if args.until else None
         result = summarise(home, args.board, since, until)
         payload = json.dumps(result, ensure_ascii=False, separators=(",", ":"))
         if len(payload.encode("utf-8")) > 56 * 1024:

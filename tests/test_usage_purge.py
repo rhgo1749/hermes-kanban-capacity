@@ -178,6 +178,19 @@ class PurgeModuleTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             purge.plan(self.home, since=200, until=100)
 
+    def test_scoped_purge_works_over_cap_but_unbounded_refuses(self):
+        db = self.home / "kanban" / "boards" / "b1" / "kanban.db"
+        with closing(sqlite3.connect(db)) as conn, conn:
+            conn.executemany(
+                "INSERT INTO task_runs VALUES (?,?,?,?,?)",
+                [(1000 + i, "pbulk", "{}", 10000 + i, 10010 + i) for i in range(1600)],
+            )
+        # 1604 rows total, but a narrow time scope matches only 2.
+        result = purge.plan(self.home, since=10100, until=10101)
+        self.assertEqual(result["task_runs"], 2)
+        with self.assertRaises(ValueError):
+            purge.plan(self.home)
+
 
 class CommandPurgeTests(unittest.TestCase):
     def setUp(self):
