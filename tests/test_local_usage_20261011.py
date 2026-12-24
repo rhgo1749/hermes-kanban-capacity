@@ -334,6 +334,23 @@ class UsageTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             usage.summarise(self.home, "big")
 
+    def test_multi_board_unscoped_report_counts_every_board(self):
+        # Regression: the loop must not rebind the `profile` scope parameter
+        # to a run's display profile, or later boards get silently filtered.
+        for slug, rows in (("board-a", [(1, "alice", "{}")]),
+                           ("board-b", [(1, "bob", "{}"), (2, "bob", "{}")])):
+            board_path = self.home / "kanban" / "boards" / slug
+            board_path.mkdir(parents=True)
+            (board_path / "board.json").write_text('{"archived":false}')
+            self.create_runs(board_path / "kanban.db", rows)
+        result = usage.summarise(self.home)
+        # 4 runs from the setUp fixture board plus the two boards below.
+        self.assertEqual(result["overall"]["runs"], 7)
+        self.assertEqual(result["boards"]["board-a"]["runs"], 1)
+        self.assertEqual(result["boards"]["board-b"]["runs"], 2)
+        self.assertIn("alice", result["overall"]["by_profile"])
+        self.assertIn("bob", result["overall"]["by_profile"])
+
     def test_clean_model_value_rejects_markup_and_spoofing(self):
         self.assertEqual(usage.clean_model_value("gemini-3.8-flash-high"), "gemini-3.8-flash-high")
         self.assertEqual(usage.clean_model_value("strata/qwen3.8-flash-next-strata-iq3-s"),

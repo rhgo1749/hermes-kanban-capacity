@@ -297,7 +297,7 @@ def test_purge_confirmation_parity_with_legacy_half():
     assert "if (confirm && !purgeScope) return" in text
     assert "purgeInFlightRef.current = true" in text
     assert "purgeInFlightRef.current = false" in text
-    panel = _match_group(r"function UsagePurgePanel\(props\) \{(.*?)\\n\\}\\n", text, "UsagePurgePanel", re.S)
+    panel = _match_group(r"function UsagePurgePanel\(props\) \{(.*?)\n\}\n", text, "UsagePurgePanel", re.S)
     assert "props.unapplied" in panel and "props.scope" in panel
     assert "disabled: props.busy || props.unapplied" in panel, "Confirm is blocked while edits are unapplied"
 

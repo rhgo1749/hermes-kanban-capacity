@@ -267,7 +267,9 @@ def summarise(
         board = bucket()
         for run in read_runs(path, since, until, profile):
             raw_profile = str(run.get("profile") or "")
-            profile = raw_profile if PROFILE_RE.fullmatch(raw_profile) else "unknown"
+            # Display bucket key only — never rebind the `profile` parameter:
+            # it is the scope passed to read_runs for every board.
+            display_profile = raw_profile if PROFILE_RE.fullmatch(raw_profile) else "unknown"
             session, models = None, []
             try:
                 meta = json.loads(run.get("metadata") or "{}")
@@ -292,7 +294,7 @@ def summarise(
                         reason = usage_reason or "incomplete_token_fields"
             for target in (board, overall):
                 target["runs"] += 1
-                profile_bucket = target["by_profile"].setdefault(profile, {
+                profile_bucket = target["by_profile"].setdefault(display_profile, {
                     "runs": 0, "known_runs": 0, "total_tokens": 0,
                     "read_tokens": 0, "write_tokens": 0,
                     "split_known_runs": 0,
