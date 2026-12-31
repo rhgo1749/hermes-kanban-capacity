@@ -65,7 +65,19 @@ const POOL_KEY_RE = /^kanban\.worker_resources\.([A-Za-z0-9][A-Za-z0-9._-]{0,63}
 
 const LIMITS_QUERY_KEY = [ID, 'limits']
 const USAGE_QUERY_KEY = [ID, 'usage']
+const OUTCOMES_QUERY_KEY = [ID, 'outcomes']
 const USAGE_SCOPES_QUERY_KEY = [ID, 'usage-scopes']
+
+/** Mirror of local_outcomes.py EVENT_KINDS — stock task_events.kind literals. */
+const OUTCOME_EVENT_KINDS = [
+  'changes_requested',
+  'review_reopened',
+  'blocked',
+  'crashed',
+  'worker_lost',
+  'protocol_violation',
+  'block_loop_detected',
+]
 
 /** One spec drives the view switch, mirroring the legacy bundle's TAB_VIEWS. */
 const TAB_VIEWS = [
@@ -239,6 +251,33 @@ const LOCALES = {
     usagePurgeDone: (runs, profiles) => `Purged ${runs} runs — profiles: ${profiles}`,
     usagePurgeNoProfiles: "none",
     usagePurgeUnapplied: "Unapplied date edits are not in this purge — press Apply window first.",
+    outcomesSection: "Structured outcomes",
+    outcomesLoadFailed: "Outcomes report failed to load",
+    retryOutcomes: "Retry loading outcomes",
+    outcomesUnavailableTitle: "The outcomes report source was unavailable; missing data is not zero.",
+    outcomesLinkedLabel: "linked",
+    outcomesUnlinkedLabel: "unlinked",
+    outcomesAvgDurationLabel: "avg duration (s)",
+    outcomesAvgToolsLabel: "avg tools",
+    outcomesPartialTitle: "Partial outcomes: unlinked runs are excluded from model rows and unobserved values are not zero.",
+    outcomesCaveat: "Structured columns and stock task_events.kind counts only; task prose is never parsed.",
+    outcomesEventsSection: "Board events",
+    outcomesEventsPartial: "Some boards lack task_events; counts reflect only boards where the table exists.",
+    outcomesEventsUnavailable: "Board events are unavailable for this source.",
+    outcomesEventsProfileUnsupported: "Board events are unavailable when filtered by profile (task_events carries no profile column).",
+    outcomesEventColumn: "Event",
+    outcomesCountColumn: "Count",
+    outcomesByProfileSection: "Outcomes by profile",
+    outcomesByModelSection: "Outcomes by model",
+    outcomesByBoardSection: "Outcomes by board",
+    outcomesStatusTripleColumn: "Done / Blocked / Crashed",
+    outcomesAvgDurationColumn: "Avg (s)",
+    outcomesAvgToolsColumn: "Avg tools",
+    outcomesLinkedColumn: "Linked",
+    outcomesLinkedOfRunsColumn: "Linked / runs",
+    outcomesNoProfiles: "No profile outcomes in this window.",
+    outcomesNoModels: "No linked model outcomes in this window.",
+    outcomesNoBoards: "No board outcomes in this window.",
   },
   ko: {
     pageTitle: "Kanban Capacity",
@@ -376,6 +415,33 @@ const LOCALES = {
     usagePurgeDone: (runs, profiles) => `${runs}회 실행 삭제 완료 — 대상 프로필: ${profiles}`,
     usagePurgeNoProfiles: "없음",
     usagePurgeUnapplied: "적용하지 않은 날짜 변경은 이 삭제에 반영되지 않습니다 — 먼저 기간 적용을 누르세요.",
+    outcomesSection: "구조화 성과 지표",
+    outcomesLoadFailed: "성과 지표 불러오기 실패",
+    retryOutcomes: "성과 지표 다시 불러오기",
+    outcomesUnavailableTitle: "성과 지표 소스를 사용할 수 없습니다. 누락은 0이 아닙니다.",
+    outcomesLinkedLabel: "연결됨",
+    outcomesUnlinkedLabel: "미연결",
+    outcomesAvgDurationLabel: "평균 소요(초)",
+    outcomesAvgToolsLabel: "평균 도구 호출",
+    outcomesPartialTitle: "부분 집계: 미연결 실행은 모델별 집계에서 제외되며 미관측 값은 0이 아닙니다.",
+    outcomesCaveat: "구조화 컬럼과 기본 task_events.kind 건수만 집계합니다. 작업 본문 텍스트는 파싱하지 않습니다.",
+    outcomesEventsSection: "보드 이벤트",
+    outcomesEventsPartial: "일부 보드에 task_events가 없어 테이블이 있는 보드만 합산했습니다.",
+    outcomesEventsUnavailable: "이 소스에서 보드 이벤트를 확인할 수 없습니다.",
+    outcomesEventsProfileUnsupported: "프로필 필터 적용 시 보드 이벤트는 제공되지 않습니다(task_events에 프로필 컬럼 없음).",
+    outcomesEventColumn: "이벤트",
+    outcomesCountColumn: "건수",
+    outcomesByProfileSection: "프로필별 성과",
+    outcomesByModelSection: "모델별 성과",
+    outcomesByBoardSection: "보드별 성과",
+    outcomesStatusTripleColumn: "완료 / 차단 / 크래시",
+    outcomesAvgDurationColumn: "평균(초)",
+    outcomesAvgToolsColumn: "평균 도구",
+    outcomesLinkedColumn: "연결 실행",
+    outcomesLinkedOfRunsColumn: "연결 / 실행",
+    outcomesNoProfiles: "이 집계 기간에 프로필 성과가 없습니다.",
+    outcomesNoModels: "이 집계 기간에 연결된 모델 성과가 없습니다.",
+    outcomesNoBoards: "이 집계 기간에 보드 성과가 없습니다.",
   },
   zh: {
     pageTitle: "Kanban Capacity",
@@ -513,6 +579,33 @@ const LOCALES = {
     usagePurgeDone: (runs, profiles) => `已清除 ${runs} 次运行 — 受影响配置档：${profiles}`,
     usagePurgeNoProfiles: "无",
     usagePurgeUnapplied: "未应用的日期编辑未包含在此次清除中——请先点击应用窗口。",
+    outcomesSection: "结构化结果指标",
+    outcomesLoadFailed: "结果报告加载失败",
+    retryOutcomes: "重新加载结果报告",
+    outcomesUnavailableTitle: "结果报告源不可用；缺失数据不是零。",
+    outcomesLinkedLabel: "已关联",
+    outcomesUnlinkedLabel: "未关联",
+    outcomesAvgDurationLabel: "平均耗时(秒)",
+    outcomesAvgToolsLabel: "平均工具调用",
+    outcomesPartialTitle: "部分聚合：未关联运行不计入模型行，未观测值不是零。",
+    outcomesCaveat: "仅统计结构化列与默认 task_events.kind 计数，不解析任务正文。",
+    outcomesEventsSection: "看板事件",
+    outcomesEventsPartial: "部分看板缺少 task_events；计数仅包含存在该表的看板。",
+    outcomesEventsUnavailable: "此源的看板事件不可用。",
+    outcomesEventsProfileUnsupported: "按配置档筛选时看板事件不可用（task_events 不含配置档列）。",
+    outcomesEventColumn: "事件",
+    outcomesCountColumn: "次数",
+    outcomesByProfileSection: "按配置档查看结果",
+    outcomesByModelSection: "按模型查看结果",
+    outcomesByBoardSection: "按看板查看结果",
+    outcomesStatusTripleColumn: "完成 / 阻塞 / 崩溃",
+    outcomesAvgDurationColumn: "平均(秒)",
+    outcomesAvgToolsColumn: "平均工具",
+    outcomesLinkedColumn: "已关联",
+    outcomesLinkedOfRunsColumn: "已关联 / 运行",
+    outcomesNoProfiles: "此窗口内没有配置档结果。",
+    outcomesNoModels: "此窗口内没有已关联的模型结果。",
+    outcomesNoBoards: "此窗口内没有看板结果。",
   },
   ja: {
     pageTitle: "Kanban Capacity",
@@ -650,6 +743,33 @@ const LOCALES = {
     usagePurgeDone: (runs, profiles) => `${runs} 回の実行を削除しました — 対象プロファイル：${profiles}`,
     usagePurgeNoProfiles: "なし",
     usagePurgeUnapplied: "未適用の日付編集はこの削除に含まれません — 先に期間を適用してください。",
+    outcomesSection: "構造化結果メトリクス",
+    outcomesLoadFailed: "結果レポートの読み込みに失敗",
+    retryOutcomes: "結果レポートを再読み込み",
+    outcomesUnavailableTitle: "結果レポートのソースが利用できません。欠損はゼロではありません。",
+    outcomesLinkedLabel: "紐付け済み",
+    outcomesUnlinkedLabel: "未紐付け",
+    outcomesAvgDurationLabel: "平均所要(秒)",
+    outcomesAvgToolsLabel: "平均ツール呼出",
+    outcomesPartialTitle: "部分集計: 未紐付けの実行はモデル別の行に含まれず、未観測の値はゼロではありません。",
+    outcomesCaveat: "構造化列と既定の task_events.kind 件数のみを集計し、タスク本文は解析しません。",
+    outcomesEventsSection: "ボードイベント",
+    outcomesEventsPartial: "一部のボードに task_events がないため、テーブルが存在するボードのみ合計しています。",
+    outcomesEventsUnavailable: "このソースではボードイベントを利用できません。",
+    outcomesEventsProfileUnsupported: "プロファイル絞り込み時はボードイベントを利用できません（task_events にプロファイル列なし）。",
+    outcomesEventColumn: "イベント",
+    outcomesCountColumn: "件数",
+    outcomesByProfileSection: "プロファイル別の結果",
+    outcomesByModelSection: "モデル別の結果",
+    outcomesByBoardSection: "ボード別の結果",
+    outcomesStatusTripleColumn: "完了 / ブロック / クラッシュ",
+    outcomesAvgDurationColumn: "平均(秒)",
+    outcomesAvgToolsColumn: "平均ツール",
+    outcomesLinkedColumn: "紐付け済み",
+    outcomesLinkedOfRunsColumn: "紐付け / 実行",
+    outcomesNoProfiles: "この窓にプロファイル結果はありません。",
+    outcomesNoModels: "この窓に紐付け済みのモデル結果はありません。",
+    outcomesNoBoards: "この窓にボード結果はありません。",
   },
 }
 
@@ -729,6 +849,46 @@ function tokenText(value, unobserved) {
   return typeof value === 'number' && Number.isSafeInteger(value)
     ? value.toLocaleString()
     : unobserved
+}
+
+/** Decimal average formatter: rejects booleans, NaN, Infinity, and negatives. */
+function decimalText(value, unobserved) {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0
+    ? value.toLocaleString(undefined, { maximumFractionDigits: 1 })
+    : unobserved
+}
+
+/** Sum observed integer status buckets; returns unobserved if status_counts is unavailable. */
+function statusSumText(counts, keys, unobserved) {
+  if (!counts || typeof counts !== 'object' || Array.isArray(counts)) return unobserved
+  let total = 0
+  for (let i = 0; i < keys.length; i += 1) {
+    const value = counts[keys[i]]
+    if (value === undefined) continue
+    if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) return unobserved
+    total += value
+  }
+  return total.toLocaleString()
+}
+
+/** Compact "Done / Blocked / Crashed" cell; null status_counts renders unobserved once. */
+function statusTripleText(counts, unobserved) {
+  if (!counts || typeof counts !== 'object' || Array.isArray(counts)) return unobserved
+  return statusSumText(counts, ['done', 'completed'], unobserved)
+    + ' / ' + statusSumText(counts, ['blocked'], unobserved)
+    + ' / ' + statusSumText(counts, ['crashed'], unobserved)
+}
+
+function outcomeEntriesOf(source) {
+  return Object.keys(source || {})
+    .map(function (key) {
+      return Object.assign({ key: key }, source[key] || {})
+    })
+    .sort(function (a, b) {
+      const left = isNumeric(a.runs) ? a.runs : -1
+      const right = isNumeric(b.runs) ? b.runs : -1
+      return right - left
+    })
 }
 
 /** Same invariant as the legacy cache-hit label: a host-declared bridge row
@@ -1401,6 +1561,150 @@ function UsageView(props) {
   ] })
 }
 
+function OutcomesView(props) {
+  const { t, query, onRetry } = props
+  if (query.isFetching && !query.data) {
+    return jsx(SectionCard, { title: t('outcomesSection'), children:
+      jsx('p', { className: 'text-[0.8125rem] text-(--ui-text-tertiary)', 'aria-live': 'polite', children: t('loading') }) })
+  }
+  if (query.isError && !query.data) {
+    return jsxs(SectionCard, { title: t('outcomesSection'), children: [
+      jsx('p', { className: 'text-[0.8125rem]', role: 'alert', children: t('outcomesLoadFailed') }),
+      jsx(TechnicalDetails, { details: describeError(query.error, 'load').details, label: t('technicalDetails') }),
+      jsx('div', { children: jsx(ActionButton, { onClick: onRetry, children: t('retryOutcomes') }) }),
+    ] })
+  }
+  const envelope = query.data
+  if (!envelope || !envelope.report) {
+    return jsxs(SectionCard, { title: t('outcomesSection'), children: [
+      jsx('p', { className: 'text-[0.8125rem]', role: 'alert', children: t('outcomesUnavailableTitle') }),
+      envelope && envelope.error
+        ? jsx(TechnicalDetails, { details: String(envelope.error), label: t('technicalDetails') })
+        : null,
+      jsx('div', { children: jsx(ActionButton, { onClick: onRetry, children: t('retryOutcomes') }) }),
+    ] })
+  }
+  const report = envelope.report
+  const overall = report.overall || {}
+  const unobserved = t('usageUnobservedValue')
+  const durationAvg = overall.duration ? overall.duration.avg_seconds : null
+  const toolsAvg = overall.tool_calls ? overall.tool_calls.avg : null
+  const statusObj = overall.status_counts && typeof overall.status_counts === 'object' && !Array.isArray(overall.status_counts)
+    ? overall.status_counts
+    : null
+  const statusKeys = statusObj ? Object.keys(statusObj).sort() : []
+  const statusSummaryLine = statusObj
+    ? (statusKeys.length
+        ? statusKeys.map(function (key) { return key + ': ' + tokenText(statusObj[key], unobserved) }).join(' · ')
+        : null)
+    : unobserved
+  const missing = overall.missing_reasons || {}
+  const reasonLines = Object.keys(missing).map(function (reason) {
+    return jsx('p', { key: reason, className: 'text-[0.75rem] text-(--ui-text-tertiary)', children: t('usageReasonPrefix', reason, missing[reason]) })
+  })
+  const staleBanner =
+    query.isError
+      ? jsx(WarningBlock, { text: t('staleRefresh'), children:
+          jsx(TechnicalDetails, { details: describeError(query.error, 'load').details, label: t('technicalDetails') }) })
+      : null
+  const eventsObj = overall.events && typeof overall.events === 'object' && !Array.isArray(overall.events)
+    ? overall.events
+    : null
+  const eventRows = eventsObj
+    ? OUTCOME_EVENT_KINDS.filter(function (kind) {
+        return Object.prototype.hasOwnProperty.call(eventsObj, kind)
+      }).concat(
+        Object.keys(eventsObj).filter(function (kind) {
+          return OUTCOME_EVENT_KINDS.indexOf(kind) < 0
+        }).sort(),
+      ).map(function (kind) {
+        return { key: kind, count: eventsObj[kind] }
+      })
+    : []
+  const profiles = outcomeEntriesOf(overall.by_profile).map(function (row) {
+    return Object.assign({ name: row.key }, row)
+  })
+  const models = outcomeEntriesOf(overall.by_model).map(function (row) {
+    const name =
+      row.provider && row.model && row.provider !== 'unknown'
+        ? row.provider + ' · ' + row.model
+        : String(row.model || row.key)
+    return Object.assign({ name: name }, row)
+  })
+  const boards = outcomeEntriesOf(report.boards).map(function (row) {
+    return Object.assign({ name: row.key }, row)
+  })
+  return jsxs(Fragment, { children: [
+    staleBanner,
+    jsxs(SectionCard, { title: t('outcomesSection'), children: [
+      jsx('p', { className: 'text-[0.8125rem] text-(--ui-text-secondary)', children:
+        t('usageRunsLabel') + ' ' + tokenText(overall.runs, unobserved) + ' · ' +
+        t('outcomesLinkedLabel') + ' ' + tokenText(overall.linked_runs, unobserved) + ' · ' +
+        t('outcomesUnlinkedLabel') + ' ' + tokenText(overall.unlinked_runs, unobserved) }),
+      jsx('p', { className: 'text-[0.8125rem] text-(--ui-text-secondary)', children:
+        t('outcomesAvgDurationLabel') + ' ' + decimalText(durationAvg, unobserved) + ' · ' +
+        t('outcomesAvgToolsLabel') + ' ' + decimalText(toolsAvg, unobserved) }),
+      statusSummaryLine
+        ? jsx('p', { className: 'text-[0.75rem] text-(--ui-text-secondary)', children: statusSummaryLine })
+        : null,
+      jsx('p', { className: 'text-[0.75rem] text-(--ui-text-tertiary)', children: t('outcomesCaveat') }),
+    ] }),
+    overall.coverage === 'partial'
+      ? jsx(WarningBlock, { text: t('outcomesPartialTitle'), children: reasonLines.length ? jsx('div', { children: reasonLines }) : null })
+      : null,
+    jsxs(SectionCard, { title: t('outcomesEventsSection'), children: [
+      eventsObj
+        ? jsxs(Fragment, { children: [
+            overall.events_unobserved_reason === 'partial_task_events'
+              ? jsx('p', { className: 'text-[0.75rem] text-(--ui-text-tertiary)', children: t('outcomesEventsPartial') })
+              : null,
+            jsx(UsageTable, { rows: eventRows, columns: [
+              { id: 'event', label: t('outcomesEventColumn'), cell: function (r) { return String(r.key) } },
+              { id: 'count', label: t('outcomesCountColumn'), numeric: true, cell: function (r) { return tokenText(r.count, unobserved) } },
+            ] }),
+          ] })
+        : jsx('p', { className: 'text-[0.8125rem] text-(--ui-text-tertiary)', children:
+            overall.events_unobserved_reason === 'profile_filter_unsupported'
+              ? t('outcomesEventsProfileUnsupported')
+              : t('outcomesEventsUnavailable') }),
+    ] }),
+    jsxs(SectionCard, { title: t('outcomesByProfileSection'), children: [
+      profiles.length
+        ? jsx(UsageTable, { rows: profiles, columns: [
+            { id: 'profile', label: t('usageProfileColumn'), cell: function (r) { return String(r.name) } },
+            { id: 'runs', label: t('usageRunsColumn'), numeric: true, cell: function (r) { return tokenText(r.runs, unobserved) } },
+            { id: 'status', label: t('outcomesStatusTripleColumn'), numeric: true, cell: function (r) { return statusTripleText(r.status_counts, unobserved) } },
+            { id: 'avgDur', label: t('outcomesAvgDurationColumn'), numeric: true, cell: function (r) { return decimalText(r.duration && r.duration.avg_seconds, unobserved) } },
+            { id: 'avgTools', label: t('outcomesAvgToolsColumn'), numeric: true, cell: function (r) { return decimalText(r.tool_calls && r.tool_calls.avg, unobserved) } },
+          ] })
+        : jsx('p', { className: 'text-[0.8125rem] text-(--ui-text-tertiary)', children: t('outcomesNoProfiles') }),
+    ] }),
+    jsxs(SectionCard, { title: t('outcomesByModelSection'), children: [
+      models.length
+        ? jsx(UsageTable, { rows: models, columns: [
+            { id: 'model', label: t('usageModelColumn'), cell: function (r) { return String(r.name) } },
+            { id: 'runs', label: t('outcomesLinkedColumn'), numeric: true, cell: function (r) { return tokenText(r.linked_runs, unobserved) } },
+            { id: 'status', label: t('outcomesStatusTripleColumn'), numeric: true, cell: function (r) { return statusTripleText(r.status_counts, unobserved) } },
+            { id: 'avgDur', label: t('outcomesAvgDurationColumn'), numeric: true, cell: function (r) { return decimalText(r.duration && r.duration.avg_seconds, unobserved) } },
+            { id: 'avgTools', label: t('outcomesAvgToolsColumn'), numeric: true, cell: function (r) { return decimalText(r.tool_calls && r.tool_calls.avg, unobserved) } },
+          ] })
+        : jsx('p', { className: 'text-[0.8125rem] text-(--ui-text-tertiary)', children: t('outcomesNoModels') }),
+    ] }),
+    jsxs(SectionCard, { title: t('outcomesByBoardSection'), children: [
+      boards.length
+        ? jsx(UsageTable, { rows: boards, columns: [
+            { id: 'board', label: t('usageBoardColumn'), cell: function (r) { return String(r.name) } },
+            { id: 'linked', label: t('outcomesLinkedOfRunsColumn'), numeric: true, cell: function (r) {
+              return tokenText(r.linked_runs, unobserved) + ' / ' + tokenText(r.runs, unobserved)
+            } },
+            { id: 'status', label: t('outcomesStatusTripleColumn'), numeric: true, cell: function (r) { return statusTripleText(r.status_counts, unobserved) } },
+            { id: 'avgDur', label: t('outcomesAvgDurationColumn'), numeric: true, cell: function (r) { return decimalText(r.duration && r.duration.avg_seconds, unobserved) } },
+          ] })
+        : jsx('p', { className: 'text-[0.8125rem] text-(--ui-text-tertiary)', children: t('outcomesNoBoards') }),
+    ] }),
+  ] })
+}
+
 // ---------------------------------------------------------------------------
 // Settings view
 // ---------------------------------------------------------------------------
@@ -1584,6 +1888,21 @@ function CapacityPage(props) {
     },
     enabled: view === 'usage',
   })
+  const outcomesQuery = useQuery({
+    queryKey: OUTCOMES_QUERY_KEY.concat(
+      usageWindow ? [usageWindow.since || '', usageWindow.until || ''] : [],
+      [usageBoard || '', usageProfile || ''],
+    ),
+    queryFn: function () {
+      const params = []
+      if (usageWindow && usageWindow.since) params.push('since=' + encodeURIComponent(usageWindow.since))
+      if (usageWindow && usageWindow.until) params.push('until=' + encodeURIComponent(usageWindow.until))
+      if (usageBoard) params.push('board=' + encodeURIComponent(usageBoard))
+      if (usageProfile) params.push('usage_profile=' + encodeURIComponent(usageProfile))
+      return ctx.rest('/outcomes' + (params.length ? '?' + params.join('&') : ''))
+    },
+    enabled: view === 'usage',
+  })
   // Issue #27: the purge scope dropdowns are best-effort lists; a failed
   // read simply offers no options beyond "All" (the endpoint never errors on
   // an unreadable board set or profiles dir).
@@ -1618,7 +1937,7 @@ function CapacityPage(props) {
 
   const data = limitsQuery.data
   const limits = Array.isArray(data && data.limits) ? data.limits : []
-  const refreshing = limitsQuery.isFetching || (view === 'usage' && usageQuery.isFetching)
+  const refreshing = limitsQuery.isFetching || (view === 'usage' && (usageQuery.isFetching || outcomesQuery.isFetching))
 
   // Draft handlers live at page level (like the legacy bundle) so an edit
   // survives a tab switch and an in-flight save's note is never orphaned.
@@ -1729,6 +2048,7 @@ function CapacityPage(props) {
   const refresh = function () {
     if (view === 'usage') {
       usageQuery.refetch()
+      outcomesQuery.refetch()
     } else {
       limitsQuery.refetch()
     }
@@ -1814,7 +2134,10 @@ function CapacityPage(props) {
           })
           // A committed purge changed the data the report reads; refetch so
           // the tab never shows pre-purge numbers as current.
-          if (confirm) usageQuery.refetch()
+          if (confirm) {
+            usageQuery.refetch()
+            outcomesQuery.refetch()
+          }
         },
         onError: function (error) {
           setPurgeError(describeError(error, 'save'))
@@ -1860,7 +2183,7 @@ function CapacityPage(props) {
         from: usageFrom,
         to: usageTo,
         preset: usagePreset,
-        busy: usageQuery.isFetching || purgeBusy,
+        busy: usageQuery.isFetching || outcomesQuery.isFetching || purgeBusy,
         // Issue #27 review: editing a bound invalidates any pending
         // dry-run before Apply even lands the new window.
         onFrom: function (value) { setUsageFrom(value); invalidatePurge() },
@@ -1887,6 +2210,7 @@ function CapacityPage(props) {
         onConfirm: function () { runPurge(true) },
       }),
       jsx(UsageView, { t: t, query: usageQuery, onRetry: function () { usageQuery.refetch() }, window: usageWindow }),
+      jsx(OutcomesView, { t: t, query: outcomesQuery, onRetry: function () { outcomesQuery.refetch() } }),
     ] })
   } else if (!data && !limitsQuery.isError) {
     // First load: hold the empty-state copy back — CapacityView would flash

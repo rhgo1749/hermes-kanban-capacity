@@ -97,3 +97,39 @@ the report renderer marks model rows whose provider the host declared in
 `(estimate)` marker. Provider identity in `state.db` intersected with that
 host declaration is the only signal used for the marker; the engine ships
 no third-party provider names and never opens adapter-owned storage.
+
+## Structured outcomes read contract (read-only)
+
+`local_outcomes.py` emits the separate `kanban-outcomes-read-v1` report
+without changing `kanban-usage-read-v3` bytes. It is exposed through the
+`kanban_outcomes_summary` tool (requiring `read_only: true`) and
+`GET /api/plugins/hermes-kanban-capacity/outcomes` (accepting optional
+`board`, `usage_profile`, `since`, and `until` query parameters; returning
+`{report, error}` with exactly one populated and `400` on invalid scope).
+
+The engine reuses `local_usage.py`'s `mode=ro` + `PRAGMA query_only=ON`
+helpers, scope validation, `MAX_BOARDS=100` / `MAX_RUNS_PER_BOARD=1500`
+bounds, `56 KiB` output cap, and cross-board `worker_session_id`
+deduplication. It reads only structured columns (`task_runs.status`,
+`outcome`, `started_at`, `ended_at`; linked `sessions.model`,
+`billing_provider`, `tool_call_count`) and counts stock `task_events.kind`
+values (`changes_requested`, `review_reopened`, `blocked`, `crashed`,
+`worker_lost`, `protocol_violation`, `block_loop_detected`, bounded by
+`MAX_EVENTS_PER_BOARD=20000`). Task titles, bodies, results, run summaries,
+error prose, event payloads, and raw session identifiers are never read or
+emitted.
+
+Missing columns, unlinked runs, zero-observation durations or tool-call
+aggregates, and `events` under a `profile` filter (because `task_events`
+carries no profile column) report `null`, never fabricated zeroes. When
+some boards have `task_events` and others do not, `events` holds the
+observed sum and `events_unobserved_reason` is `"partial_task_events"`.
+Unrecognized `status`/`outcome` values bucket into `"other"`.
+
+On the Webapp/Desktop surface (`desktop/plugin.js`), the Usage tab renders
+`OutcomesView` directly below `UsageView`, reusing the existing period window
+and board/profile scope selectors and issuing a parallel `GET /outcomes` read
+(no fourth tab and no legacy `dashboard/dist/` surface added). `OutcomesView`
+keeps loading, error, unavailable, partial, and `profile_filter_unsupported`
+states explicit, formats decimal averages with finite non-negative number
+checks, and renders missing observations as unobserved rather than zero.

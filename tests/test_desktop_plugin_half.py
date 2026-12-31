@@ -110,8 +110,8 @@ def test_rest_endpoints_exist_on_backend_router():
     assert not stray, (
         f"ctx.rest targets no mounted route: {sorted(stray)} (mounted: {sorted(mounted)})"
     )
-    assert {"/limits", "/usage"} <= called, (
-        "the three views read /limits (capacity+settings) and /usage (usage report)"
+    assert {"/limits", "/usage", "/outcomes"} <= called, (
+        "the views read /limits (capacity+settings), /usage (usage report), and /outcomes (structured outcomes)"
     )
 
 
@@ -240,6 +240,37 @@ def test_usage_query_carries_board_and_profile_scope():
     assert "if (usageProfile) params.push('usage_profile=' + encodeURIComponent(usageProfile))" in usage_block, (
         "the usage queryFn sends the profile scope under usage_profile (not the gateway's reserved ?profile= scope key) only when one is selected"
     )
+
+
+def test_outcomes_query_and_honesty_contract():
+    text = _text()
+    outcomes_block = _match_group(
+        r"const outcomesQuery = useQuery\(\{(.*?)\n  \}\)", text, "the outcomesQuery block", re.S)
+    assert "[usageBoard || '', usageProfile || '']" in outcomes_block, (
+        "the outcomes query key must carry the board/profile selection so a scope change refetches"
+    )
+    assert "if (usageBoard) params.push('board=' + encodeURIComponent(usageBoard))" in outcomes_block
+    assert "if (usageProfile) params.push('usage_profile=' + encodeURIComponent(usageProfile))" in outcomes_block
+    assert "ctx.rest('/outcomes'" in outcomes_block
+    assert "enabled: view === 'usage'" in outcomes_block
+
+    # Event kinds mirror local_outcomes.py EVENT_KINDS verbatim.
+    engine_src = (_ROOT / "local_outcomes.py").read_text(encoding="utf-8")
+    engine_events = _match_group(r"EVENT_KINDS = \((.*?)\n\)", engine_src, "EVENT_KINDS", re.S)
+    plugin_events = _match_group(r"const OUTCOME_EVENT_KINDS = \[(.*?)\n\]", text, "OUTCOME_EVENT_KINDS", re.S)
+    assert re.findall(r"'([^']+)'", plugin_events) == re.findall(r'"([^"]+)"', engine_events)
+
+    # Decimal averages reject booleans, NaN, Infinity, and negatives.
+    dec_fn = _match_group(r"function decimalText\(value, unobserved\) \{(.*?)\n\}", text, "decimalText", re.S)
+    assert "typeof value === 'number' && Number.isFinite(value) && value >= 0" in dec_fn
+
+    # OutcomesView handles null/partial/profile-filtered events without fabricating zeroes.
+    view_fn = _match_group(r"function OutcomesView\(props\) \{(.*?)\n\}\n", text, "OutcomesView", re.S)
+    assert "partial_task_events" in view_fn
+    assert "profile_filter_unsupported" in view_fn
+    assert "outcomesEventsUnavailable" in view_fn
+    assert "outcomesUnavailableTitle" in view_fn
+    assert "jsx(OutcomesView," in text
 
 
 def test_usage_period_preset_controls():
