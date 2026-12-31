@@ -48,7 +48,7 @@ jobs:
           PYEOF
           uv pip install --python "$(command -v python)" --override uv-override.txt -e "./hermes-agent" pytest fastapi httpx pyyaml
       - name: Syntax
-        run: python -m compileall -q __init__.py commands.py local_usage.py conftest.py dashboard/plugin_api.py tests
+        run: python -m compileall -q __init__.py commands.py local_usage.py local_outcomes.py conftest.py dashboard/plugin_api.py tests
       # The repo-metadata gate runs inside the auto-discovered pytest suite
       # (tests/test_repo_invariants.py) — one supported command, no
       # hand-maintained step list that can silently stop running.

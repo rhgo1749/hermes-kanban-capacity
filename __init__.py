@@ -43,6 +43,12 @@ def _usage() -> Any:
     return local_usage
 
 
+def _outcomes() -> Any:
+    from . import local_outcomes
+
+    return local_outcomes
+
+
 def _purge() -> Any:
     from . import purge
 
@@ -108,6 +114,39 @@ def _usage_summary(args: dict[str, Any]) -> str:
     except (OSError, ValueError, RuntimeError, sqlite3.Error) as exc:
         reason = "report_exceeds_size_limit" if "size limit" in str(exc) else "report_source_unavailable"
         report = usage.unavailable_report(reason, board, since, until)
+    return json.dumps(report, ensure_ascii=False, separators=(",", ":"))
+
+
+def _outcomes_summary(args: dict[str, Any]) -> str:
+    """Return bounded structured outcome metrics; never accept a path or SQL."""
+    if not isinstance(args, dict) or set(args) - {"read_only", "board", "profile", "since", "until"}:
+        raise ValueError("unsupported outcome report arguments")
+    if args.get("read_only") is not True:
+        raise ValueError("read_only must be true")
+    outcomes = _outcomes()
+    board = args.get("board")
+    if board is not None and (not isinstance(board, str) or not outcomes.BOARD_RE.fullmatch(board)):
+        raise ValueError("invalid board scope")
+    profile = args.get("profile")
+    if profile is not None and (not isinstance(profile, str) or not outcomes.PROFILE_RE.fullmatch(profile)):
+        raise ValueError("invalid profile scope")
+
+    bounds: list[int | None] = []
+    for key in ("since", "until"):
+        value = args.get(key)
+        if value is not None and not isinstance(value, str):
+            raise ValueError("time bounds must be epoch or date strings")
+        bounds.append(
+            (outcomes.parse_until(value) if key == "until" else outcomes.parse_since(value))
+            if value is not None else None
+        )
+    since, until = bounds
+    home = commands.aggregation_home()
+    try:
+        report = outcomes.summarise(home, board, since, until, profile)
+    except (OSError, ValueError, RuntimeError, sqlite3.Error) as exc:
+        reason = "report_exceeds_size_limit" if "size limit" in str(exc) else "report_source_unavailable"
+        report = outcomes.unavailable_report(reason, board, since, until, profile)
     return json.dumps(report, ensure_ascii=False, separators=(",", ":"))
 
 
@@ -203,6 +242,36 @@ def register(ctx: Any) -> None:
             },
         },
         emoji="📊",
+    )
+
+    outcomes_name = "kanban_outcomes_summary"
+    outcomes_description = (
+        "Return bounded, read-only Kanban structured outcome metrics (status/outcome counts, "
+        "durations, linked session tool_call_count, and stock task_events.kind counts) by "
+        "board/profile/model. Task prose is never parsed; unavailable observations are null."
+    )
+    ctx.register_tool(
+        name=outcomes_name,
+        toolset="kanban_usage",
+        handler=_outcomes_summary,
+        description=outcomes_description,
+        schema={
+            "name": outcomes_name,
+            "description": outcomes_description,
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "read_only": {"type": "boolean", "const": True},
+                    "board": {"type": "string", "description": "Optional exact board slug."},
+                    "profile": {"type": "string", "description": "Optional exact profile name."},
+                    "since": {"type": "string", "description": "Optional inclusive lower time bound (epoch seconds or YYYY-MM-DD)."},
+                    "until": {"type": "string", "description": "Optional inclusive upper time bound (epoch seconds or YYYY-MM-DD)."},
+                },
+                "required": ["read_only"],
+                "additionalProperties": False,
+            },
+        },
+        emoji="📈",
     )
 
     purge_name = "kanban_usage_purge"

@@ -83,10 +83,14 @@ class EngineOwnershipTests(unittest.TestCase):
 
     def test_command_and_tool_share_one_engine_call(self):
         # register() wires /overview and kanban_usage_summary to
-        # local_usage.summarise — one aggregation implementation, two thin
-        # consumers, and no subprocess deployment-path indirection.
+        # local_usage.summarise (two thin consumers), and
+        # kanban_outcomes_summary to local_outcomes.summarise (one thin
+        # consumer), with no subprocess deployment-path indirection.
         init_src = (REPO / "__init__.py").read_text(encoding="utf-8")
-        self.assertEqual(init_src.count(".summarise("), 2, init_src)
+        self.assertEqual(init_src.count("_usage().summarise("), 1, init_src)
+        self.assertEqual(init_src.count("usage.summarise("), 1, init_src)
+        self.assertEqual(init_src.count("outcomes.summarise("), 1, init_src)
+        self.assertEqual(init_src.count(".summarise("), 3, init_src)
         self.assertNotIn("subprocess", init_src)
 
 

@@ -876,6 +876,23 @@ def _load_usage():
     return module
 
 
+_OUTCOMES_FILE = Path(__file__).resolve().parent.parent / "local_outcomes.py"
+_OUTCOMES_MODULE = "hermes_kanban_capacity_local_outcomes"
+
+
+def _load_outcomes():
+    cached = sys.modules.get(_OUTCOMES_MODULE)
+    if cached is not None:
+        return cached
+    spec = importlib.util.spec_from_file_location(_OUTCOMES_MODULE, _OUTCOMES_FILE)
+    if spec is None or spec.loader is None:
+        raise RuntimeError("outcomes engine module unavailable")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
 #: The plugin's purge write path, shipped beside the read engine. The dashboard
 #: is its only HTTP consumer; dry-run by default, ``confirm`` commits.
 _PURGE_FILE = Path(__file__).resolve().parent.parent / "purge.py"
@@ -988,6 +1005,30 @@ def get_usage(
             "error": type(exc).__name__,
         }
     return {"watermark": watermark, "bridge_providers": bridge, "report": report, "error": None}
+
+
+@router.get("/outcomes")
+def get_outcomes(
+    since: Optional[str] = None,
+    until: Optional[str] = None,
+    board: Optional[str] = None,
+    usage_profile: Optional[str] = None,
+) -> dict[str, Any]:
+    home = _dashboard_home()
+    try:
+        outcomes = _load_outcomes()
+        if board is not None and (not isinstance(board, str) or not outcomes.BOARD_RE.fullmatch(board)):
+            raise HTTPException(status_code=400, detail="invalid board scope")
+        if usage_profile is not None and (not isinstance(usage_profile, str) or not outcomes.PROFILE_RE.fullmatch(usage_profile)):
+            raise HTTPException(status_code=400, detail="invalid profile scope")
+        upper = outcomes.parse_until(until) if until is not None else None
+        lower = outcomes.parse_since(since) if since is not None else None
+        report = outcomes.summarise(_aggregation_home(home), board, lower, upper, usage_profile)
+    except HTTPException:
+        raise
+    except Exception as exc:  # read fail-open: a report is never fabricated or zeroed
+        return {"report": None, "error": type(exc).__name__}
+    return {"report": report, "error": None}
 
 
 @router.post("/usage/purge")
