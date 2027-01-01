@@ -244,6 +244,10 @@ def test_usage_query_carries_board_and_profile_scope():
 
 def test_outcomes_query_and_honesty_contract():
     text = _text()
+    tabs_block = _match_group(r"const TAB_VIEWS = \[(.*?)\n\]", text, "TAB_VIEWS", re.S)
+    assert re.findall(r"id: '([^']+)'", tabs_block) == ["capacity", "usage", "outcomes", "settings"], (
+        "outcomes lives on its own tab separate from token usage"
+    )
     outcomes_block = _match_group(
         r"const outcomesQuery = useQuery\(\{(.*?)\n  \}\)", text, "the outcomesQuery block", re.S)
     assert "[usageBoard || '', usageProfile || '']" in outcomes_block, (
@@ -252,7 +256,27 @@ def test_outcomes_query_and_honesty_contract():
     assert "if (usageBoard) params.push('board=' + encodeURIComponent(usageBoard))" in outcomes_block
     assert "if (usageProfile) params.push('usage_profile=' + encodeURIComponent(usageProfile))" in outcomes_block
     assert "ctx.rest('/outcomes'" in outcomes_block
-    assert "enabled: view === 'usage'" in outcomes_block
+    assert "enabled: view === 'outcomes'" in outcomes_block
+
+    scopes_block = _match_group(
+        r"const scopesQuery = useQuery\(\{(.*?)\n  \}\)", text, "the scopesQuery block", re.S)
+    assert "enabled: view === 'usage' || view === 'outcomes'" in scopes_block
+
+    usage_branch = _match_group(
+        r"else if \(view === 'usage'\) \{\n    body =(.*?)\n  \} else if \(view === 'outcomes'\)",
+        text, "the usage view branch", re.S,
+    )
+    assert "jsx(UsageView," in usage_branch
+    assert "jsx(OutcomesView," not in usage_branch
+
+    outcomes_branch = _match_group(
+        r"else if \(view === 'outcomes'\) \{\n    body =(.*?)\n  \} else if \(!data",
+        text, "the outcomes view branch", re.S,
+    )
+    assert "jsx(OutcomesView," in outcomes_branch
+    assert "jsx(UsagePeriodControls," in outcomes_branch
+    assert "jsx(UsageScopeControls," in outcomes_branch
+    assert "jsx(UsagePurgePanel," not in outcomes_branch
 
     # Event kinds mirror local_outcomes.py EVENT_KINDS verbatim.
     engine_src = (_ROOT / "local_outcomes.py").read_text(encoding="utf-8")
@@ -270,7 +294,6 @@ def test_outcomes_query_and_honesty_contract():
     assert "profile_filter_unsupported" in view_fn
     assert "outcomesEventsUnavailable" in view_fn
     assert "outcomesUnavailableTitle" in view_fn
-    assert "jsx(OutcomesView," in text
 
 
 def test_usage_period_preset_controls():
