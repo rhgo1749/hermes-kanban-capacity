@@ -126,10 +126,12 @@ some boards have `task_events` and others do not, `events` holds the
 observed sum and `events_unobserved_reason` is `"partial_task_events"`.
 Unrecognized `status`/`outcome` values bucket into `"other"`.
 
-On the Webapp/Desktop surface (`desktop/plugin.js`), the Usage tab renders
-`OutcomesView` directly below `UsageView`, reusing the existing period window
-and board/profile scope selectors and issuing a parallel `GET /outcomes` read
-(no fourth tab and no legacy `dashboard/dist/` surface added). `OutcomesView`
-keeps loading, error, unavailable, partial, and `profile_filter_unsupported`
-states explicit, formats decimal averages with finite non-negative number
-checks, and renders missing observations as unobserved rather than zero.
+On the Webapp/Desktop surface (`desktop/plugin.js`), `OutcomesView` lives on its
+own dedicated **Outcomes** tab (`view === 'outcomes'`) separate from the
+**Usage** token-usage tab, reusing the shared period window and board/profile
+scope selectors (`UsagePeriodControls` + `UsageScopeControls`, without purge
+controls) and issuing `GET /outcomes` only when that tab is active (no legacy
+`dashboard/dist/` surface added). `OutcomesView` keeps loading, error,
+unavailable, partial, and `profile_filter_unsupported` states explicit, formats
+decimal averages with finite non-negative number checks, and renders missing
+observations as unobserved rather than zero.

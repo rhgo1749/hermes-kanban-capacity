@@ -79,10 +79,11 @@ const OUTCOME_EVENT_KINDS = [
   'block_loop_detected',
 ]
 
-/** One spec drives the view switch, mirroring the legacy bundle's TAB_VIEWS. */
+/** One spec drives the view switch (desktop adds a dedicated outcomes tab). */
 const TAB_VIEWS = [
   { id: 'capacity', labelKey: 'capacityTab' },
   { id: 'usage', labelKey: 'usageTab' },
+  { id: 'outcomes', labelKey: 'outcomesTab' },
   { id: 'settings', labelKey: 'settingsTab' },
 ]
 
@@ -202,6 +203,7 @@ const LOCALES = {
     retryLoad: "Retry loading limits",
     capacityTab: "Capacity",
     usageTab: "Usage",
+    outcomesTab: "Outcomes",
     settingsTab: "Settings",
     usageWindowFull: "full history",
     usageWindowSince: (when) => `since ${when}`,
@@ -366,6 +368,7 @@ const LOCALES = {
     retryLoad: "제한 정보 다시 불러오기",
     capacityTab: "수용량",
     usageTab: "사용량",
+    outcomesTab: "성과 지표",
     settingsTab: "설정",
     usageWindowFull: "전체 이력",
     usageWindowSince: (when) => `${when} 이후`,
@@ -530,6 +533,7 @@ const LOCALES = {
     retryLoad: "重新加载限制信息",
     capacityTab: "容量",
     usageTab: "用量",
+    outcomesTab: "结果指标",
     settingsTab: "设置",
     usageWindowFull: "全部历史",
     usageWindowSince: (when) => `自 ${when} 起`,
@@ -694,6 +698,7 @@ const LOCALES = {
     retryLoad: "制限を再読み込み",
     capacityTab: "容量",
     usageTab: "使用量",
+    outcomesTab: "結果指標",
     settingsTab: "設定",
     usageWindowFull: "全履歴",
     usageWindowSince: (when) => `${when} 以降`,
@@ -1356,22 +1361,10 @@ function UsagePeriodControls(props) {
   ] })
 }
 
-// Issue #27: the purge control. The board/profile dropdowns (best-effort
-// lists from /usage/scopes; the leading "All" option leaves that dimension
-// unscoped) and the applied period window scope the POST body. Dry-run
-// first (the endpoint deletes nothing without confirm:true), then a second
-// click commits. The counts rendered are exactly the endpoint's task_runs
-// and profiles — never fabricated, never zero-filled; errors[] render
-// verbatim when the endpoint returns them.
-function UsagePurgePanel(props) {
+function UsageScopeControls(props) {
   const { t } = props
-  const result = props.result
-  const errors = result && Array.isArray(result.errors) ? result.errors : []
   const boards = Array.isArray(props.boards) ? props.boards : []
   const profileOptions = Array.isArray(props.profiles) ? props.profiles : []
-  const profilesText = result && Array.isArray(result.profiles) && result.profiles.length
-    ? result.profiles.join(', ')
-    : t('usagePurgeNoProfiles')
   const selectClass = 'min-w-0 rounded-[2.5px] border border-(--ui-border) bg-transparent px-2 py-1 text-[0.8125rem] outline-hidden focus-visible:border-ring'
   const scopeField = function (id, labelKey, value, options, onChange) {
     return jsxs('label', {
@@ -1393,11 +1386,37 @@ function UsagePurgePanel(props) {
       ],
     })
   }
+  return jsxs('div', { className: 'flex flex-wrap items-end gap-2', children: [
+    scopeField('hkc-desktop-usage-board', 'usageScopeBoard', props.board, boards, props.onBoard),
+    scopeField('hkc-desktop-usage-profile', 'usageScopeProfile', props.profile, profileOptions, props.onProfile),
+  ] })
+}
+
+// Issue #27: the purge control. The board/profile dropdowns (best-effort
+// lists from /usage/scopes; the leading "All" option leaves that dimension
+// unscoped) and the applied period window scope the POST body. Dry-run
+// first (the endpoint deletes nothing without confirm:true), then a second
+// click commits. The counts rendered are exactly the endpoint's task_runs
+// and profiles — never fabricated, never zero-filled; errors[] render
+// verbatim when the endpoint returns them.
+function UsagePurgePanel(props) {
+  const { t } = props
+  const result = props.result
+  const errors = result && Array.isArray(result.errors) ? result.errors : []
+  const profilesText = result && Array.isArray(result.profiles) && result.profiles.length
+    ? result.profiles.join(', ')
+    : t('usagePurgeNoProfiles')
   return jsxs('div', { className: 'flex flex-col gap-2', children: [
-    jsxs('div', { className: 'flex flex-wrap items-end gap-2', children: [
-      scopeField('hkc-desktop-usage-board', 'usageScopeBoard', props.board, boards, props.onBoard),
-      scopeField('hkc-desktop-usage-profile', 'usageScopeProfile', props.profile, profileOptions, props.onProfile),
-    ] }),
+    jsx(UsageScopeControls, {
+      t: t,
+      busy: props.busy,
+      boards: props.boards,
+      profiles: props.profiles,
+      board: props.board,
+      profile: props.profile,
+      onBoard: props.onBoard,
+      onProfile: props.onProfile,
+    }),
     jsxs('div', { className: 'flex flex-wrap items-center gap-2', children: [
       jsx(ActionButton, { disabled: props.busy, onClick: props.onDryRun, children: t('usagePurge') }),
       result && result.commit === false
@@ -1901,7 +1920,7 @@ function CapacityPage(props) {
       if (usageProfile) params.push('usage_profile=' + encodeURIComponent(usageProfile))
       return ctx.rest('/outcomes' + (params.length ? '?' + params.join('&') : ''))
     },
-    enabled: view === 'usage',
+    enabled: view === 'outcomes',
   })
   // Issue #27: the purge scope dropdowns are best-effort lists; a failed
   // read simply offers no options beyond "All" (the endpoint never errors on
@@ -1911,7 +1930,7 @@ function CapacityPage(props) {
     queryFn: function () {
       return ctx.rest('/usage/scopes')
     },
-    enabled: view === 'usage',
+    enabled: view === 'usage' || view === 'outcomes',
   })
   const scopeBoards = Array.isArray(scopesQuery.data && scopesQuery.data.boards) ? scopesQuery.data.boards : []
   const scopeProfiles = Array.isArray(scopesQuery.data && scopesQuery.data.profiles) ? scopesQuery.data.profiles : []
@@ -1937,7 +1956,10 @@ function CapacityPage(props) {
 
   const data = limitsQuery.data
   const limits = Array.isArray(data && data.limits) ? data.limits : []
-  const refreshing = limitsQuery.isFetching || (view === 'usage' && (usageQuery.isFetching || outcomesQuery.isFetching))
+  const refreshing =
+    limitsQuery.isFetching ||
+    (view === 'usage' && usageQuery.isFetching) ||
+    (view === 'outcomes' && outcomesQuery.isFetching)
 
   // Draft handlers live at page level (like the legacy bundle) so an edit
   // survives a tab switch and an in-flight save's note is never orphaned.
@@ -2048,6 +2070,7 @@ function CapacityPage(props) {
   const refresh = function () {
     if (view === 'usage') {
       usageQuery.refetch()
+    } else if (view === 'outcomes') {
       outcomesQuery.refetch()
     } else {
       limitsQuery.refetch()
@@ -2136,7 +2159,7 @@ function CapacityPage(props) {
           // the tab never shows pre-purge numbers as current.
           if (confirm) {
             usageQuery.refetch()
-            outcomesQuery.refetch()
+            queryClient.invalidateQueries({ queryKey: OUTCOMES_QUERY_KEY })
           }
         },
         onError: function (error) {
@@ -2183,7 +2206,7 @@ function CapacityPage(props) {
         from: usageFrom,
         to: usageTo,
         preset: usagePreset,
-        busy: usageQuery.isFetching || outcomesQuery.isFetching || purgeBusy,
+        busy: usageQuery.isFetching || purgeBusy,
         // Issue #27 review: editing a bound invalidates any pending
         // dry-run before Apply even lands the new window.
         onFrom: function (value) { setUsageFrom(value); invalidatePurge() },
@@ -2210,6 +2233,30 @@ function CapacityPage(props) {
         onConfirm: function () { runPurge(true) },
       }),
       jsx(UsageView, { t: t, query: usageQuery, onRetry: function () { usageQuery.refetch() }, window: usageWindow }),
+    ] })
+  } else if (view === 'outcomes') {
+    body = jsxs(Fragment, { children: [
+      jsx(UsagePeriodControls, {
+        t: t,
+        from: usageFrom,
+        to: usageTo,
+        preset: usagePreset,
+        busy: outcomesQuery.isFetching,
+        onFrom: function (value) { setUsageFrom(value); invalidatePurge() },
+        onTo: function (value) { setUsageTo(value); invalidatePurge() },
+        onPreset: chooseUsagePreset,
+        onApply: applyUsageWindow,
+      }),
+      jsx(UsageScopeControls, {
+        t: t,
+        busy: outcomesQuery.isFetching,
+        boards: scopeBoards,
+        profiles: scopeProfiles,
+        board: usageBoard,
+        profile: usageProfile,
+        onBoard: function (value) { setUsageBoard(value); invalidatePurge() },
+        onProfile: function (value) { setUsageProfile(value); invalidatePurge() },
+      }),
       jsx(OutcomesView, { t: t, query: outcomesQuery, onRetry: function () { outcomesQuery.refetch() } }),
     ] })
   } else if (!data && !limitsQuery.isError) {
@@ -2299,7 +2346,7 @@ function CapacityPage(props) {
           children: t(localeFeedback),
         })
       : null,
-    // 탭 행 — 언어 셀렉터를 헤더 툴바로 옮긴 뒤 복원: 이 한 줄이 곧 role=tablist로 탭 3개만
+    // 탭 행 — 언어 셀렉터를 헤더 툴바로 옮긴 뒤 복원: 이 한 줄이 곧 role=tablist로 탭 버튼만
     // 담는 단일 행이다(바깥 컨테이너 + 안쪽 div 이중 구조는 셀렉터가 여기 있을 때만 필요했다).
     // 경계선과 좁은 폭 줄바꿈을 행이 직접 갖는다.
     jsx('div', {
